@@ -745,7 +745,7 @@ check(document.querySelectorAll(".tab-btn").length >= 2, "new tab shortcut opens
   sb.click();
   await wait(30);
   const typed = globalThis.__calls.slice(n0).filter(([c, a]) => c === "pty_write");
-  check(typed.length === 2 && typed.every(([, a]) => a.data === "\x15ls -la"), `a type-it button types the text without Enter, every time: got ${JSON.stringify(typed)}`);
+  check(typed.length === 2 && typed.every(([, a]) => /^\x05?\x15ls -la$/.test(a.data)), `a type-it button types the text without Enter, every time: got ${JSON.stringify(typed)}`);
 }
 
 // temporary tab: not saved, no history

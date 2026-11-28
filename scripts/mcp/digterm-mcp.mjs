@@ -49,6 +49,9 @@ export function stripAnsi(buf) {
         if (buf[i] === 0x1b && buf[i + 1] === 0x5c) { i += 2; break; }
         i++;
       }
+    } else if (c >= 0x20 && c <= 0x2f) { // intermediate bytes, then one final byte (ESC ( B)
+      while (i < buf.length && buf[i] >= 0x20 && buf[i] <= 0x2f) i++;
+      i++;
     } else if (c !== undefined) i++;
   }
   return Buffer.from(out).toString("utf8").split("\n").map((l) => {
@@ -100,7 +103,10 @@ export function scanFile(file) {
           if (b === 0x07) { finish(pos + 1); st = 0; }
           else if (b === 0x1b) st = 3;
           else if (osc.length < 64) osc.push(b);
-        } else { if (b === 0x5c) finish(pos + 1); st = 0; }
+        } else if (b === 0x5c) { finish(pos + 1); st = 0; }
+        else if (b === 0x5d) { escPos = pos - 1; osc = []; st = 2; } // an OSC that never ended: a new one starts
+        else if (b === 0x1b) escPos = pos;
+        else st = 0;
       }
       offset += n;
     }

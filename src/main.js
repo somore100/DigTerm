@@ -201,6 +201,10 @@ function asUrl(name) {
   return null;
 }
 
+// Clears what is typed at the prompt before Digterm types something. Ctrl+E first: Ctrl+U alone only deletes the text before the cursor,
+// and the rest would run together with the new command. (Not on Windows: its line editors treat Ctrl+E differently.)
+const CLEAR_LINE = IS_WIN ? "\x15" : "\x05\x15";
+
 // What to do with a path found in the output: cd | cat | viewer | browser | reveal (its folder in the file manager) | default (the system's default app).
 function openTarget(pane, info, action) {
   if (action === "browser") return void invoke("open_url", { url: info.path }).catch((e) => alert(String(e)));
@@ -210,9 +214,10 @@ function openTarget(pane, info, action) {
   if (action === "list") return void invoke("list_archive", { path: info.path }).then((text) => openAnalyze({ label: `Archive: ${basename(info.path)}`, importText: text })).catch((e) => toast(String(e), 4000));
   if (pane.id === null) return;
   if (CONTROL.test(info.path)) return toast("That name contains control characters, so it is not typed into the shell", 3500);
+  if (pane.running) return toast("A command is still running in this terminal", 3000); // typing now would go into that program
   // "catv" shows control characters as ^X instead of letting them change the terminal's state
   const cmd = action === "cd" ? `cd -- ${shellQuote(info.path)}${pane.folderMode && !IS_WIN ? " && ls" : ""}` : action === "catv" ? `cat -v -- ${shellQuote(info.path)}` : `${IS_WIN ? "type" : "cat --"} ${shellQuote(info.path)}`;
-  invoke("pty_write", { id: pane.id, data: `\x15${IS_WIN ? cmd.replace("cd -- ", "cd ") : cmd}\r` }); // Ctrl+U clears what was typed
+  invoke("pty_write", { id: pane.id, data: `${CLEAR_LINE}${IS_WIN ? cmd.replace("cd -- ", "cd ") : cmd}\r` }); // Ctrl+U clears what was typed
   pane.term.focus();
 }
 
@@ -226,7 +231,7 @@ function runInTerminal({ path, exec, text }) {
   const cmd = path ? runCommand(path, !!exec, IS_WIN, shellQuote) : runnableSelection(text);
   if (!cmd) return toast("Digterm does not know how to run that");
   if (CONTROL.test(cmd)) return toast("That contains control characters, so it is not typed");
-  invoke("pty_write", { id: pane.id, data: `\x15${cmd}\r` });
+  invoke("pty_write", { id: pane.id, data: `${CLEAR_LINE}${cmd}\r` });
   pane.term.focus();
   toast(`Running: ${cmd}`, 3000);
 }
@@ -419,9 +424,15 @@ class Pane {
         const marker = this.term.registerMarker(0);
         if (marker) {
           const mark = { marker, cwd: null };
-          this.marks = this.marks.filter((m) => !m.marker.isDisposed);
+          // program output can contain fake markers: keep the list short and ask the shell for its folder at most every 50 ms
+          this.marks = this.marks.filter((m) => !m.marker.isDisposed).slice(-500);
           this.marks.push(mark);
-          if (this.id !== null) invoke("pty_cwd", { id: this.id }).then((c) => { mark.cwd = c; }).catch(() => {});
+          const now = Date.now();
+          if (now - (this.lastCwdAt || 0) < 50) mark.cwd = this.lastCwd ?? null;
+          else if (this.id !== null) {
+            this.lastCwdAt = now;
+            invoke("pty_cwd", { id: this.id }).then((c) => { mark.cwd = this.lastCwd = c; }).catch(() => {});
+          }
         }
       }
       return false;
@@ -469,7 +480,7 @@ class Pane {
           text: c.name,
           activate: (e) => {
             if (!e.ctrlKey && !e.metaKey) return;
-            invoke("pty_write", { id: this.id, data: `\x15${c.cmd}` }); // Ctrl+U clears what was typed; no Enter
+            invoke("pty_write", { id: this.id, data: `${CLEAR_LINE}${c.cmd}` }); // Ctrl+U clears what was typed; no Enter
             this.term.focus();
             toast(`Typed: ${c.cmd}. Press Enter to install.`, 5000);
           },
@@ -703,7 +714,7 @@ class Pane {
   }
   sendQueued() {
     const q = this.queue;
-    invoke("pty_write", { id: this.id, data: `\x15${q.lines[q.sent++]}\r` }); // Ctrl+U clears what was typed
+    invoke("pty_write", { id: this.id, data: `${CLEAR_LINE}${q.lines[q.sent++]}\r` }); // Ctrl+U clears what was typed
     q.label.textContent = `Running ${q.sent} of ${q.lines.length}`;
   }
   queueAfter(b) {
@@ -729,7 +740,7 @@ class Pane {
     if (!s || s.confidence < LEVELS.low) return;
     const run = (enter = true) => {
       if (this.id === null) return;
-      invoke("pty_write", { id: this.id, data: `\x15${s.fixed}${enter ? "\r" : ""}` }); // Ctrl+U clears what was typed
+      invoke("pty_write", { id: this.id, data: `${CLEAR_LINE}${s.fixed}${enter ? "\r" : ""}` }); // Ctrl+U clears what was typed
       this.term.focus();
     };
     const sure = s.confidence >= LEVELS[prefs.autoFixLevel] && b.id === this.doneId;
@@ -1755,7 +1766,7 @@ async function runLauncher(l) {
     if (!p || p.id === null) return;
     const text = [...(l.cwd ? [`cd ${IS_WIN ? `"${l.cwd}"` : `-- ${shellQuote(l.cwd)}`}`] : []), ...lines].join(IS_WIN ? " & " : " && ");
     if (CONTROL.test(text)) return toast("That text contains control characters, so it is not typed");
-    invoke("pty_write", { id: p.id, data: `\x15${text}` }); // Ctrl+U clears what was typed; no Enter
+    invoke("pty_write", { id: p.id, data: `${CLEAR_LINE}${text}` }); // Ctrl+U clears what was typed; no Enter
     p.term.focus();
     return;
   }

@@ -200,12 +200,20 @@ impl Scanner {
                         }
                     }
                 },
-                St::OscEsc => {
-                    if b == b'\\' {
+                St::OscEsc => match b {
+                    b'\\' => {
                         self.finish(pos + 1, emit);
+                        self.st = St::Normal;
                     }
-                    self.st = St::Normal;
-                }
+                    // an OSC that never ended: this ESC starts a new sequence instead of swallowing it
+                    b']' => {
+                        self.esc_pos = pos - 1;
+                        self.osc.clear();
+                        self.st = St::Osc;
+                    }
+                    0x1b => self.esc_pos = pos,
+                    _ => self.st = St::Normal,
+                },
             }
         }
     }
@@ -534,6 +542,12 @@ fn cleanup_on_exit(app: &AppHandle) {
     } else if let Ok(dir) = data_dir(app) {
         let _ = fs::remove_dir_all(dir.join("tmp").join(std::process::id().to_string()));
     }
+    // text piped in with `cmd | digterm -` (can be large, and may sit in a RAM-backed folder)
+    if let Some(p) = STARTUP.get() {
+        if p.file_name().and_then(|n| n.to_str()).map_or(false, |n| n.starts_with("digterm-pipe-")) {
+            let _ = fs::remove_file(p);
+        }
+    }
 }
 
 /// Isolated folders of windows that ended without cleaning up (a crash) are removed at start.
@@ -610,7 +624,7 @@ struct Usage {
 }
 
 /// Memory used by the programs running inside a terminal (Linux only): the shell's child processes, all levels.
-#[tauri::command]
+#[tauri::command(async)]
 fn pty_usage(state: State<'_, AppState>, id: u32) -> Usage {
     let pid = match state.sessions.lock().unwrap().get(&id).and_then(|s| s.pid) {
         Some(p) => p,
@@ -706,7 +720,7 @@ fn is_terminal_safe(path: &Path) -> bool {
 
 /// Looks up words from the terminal output: what each one is on disk. Relative names are looked up
 /// in `cwd`, `~` is the home folder.
-#[tauri::command]
+#[tauri::command(async)]
 fn path_info(cwd: Option<String>, names: Vec<String>) -> Vec<PathInfo> {
     let home = home_dir();
     let none = || PathInfo { kind: "", path: String::new(), safe: false, exec: false };
@@ -1190,7 +1204,7 @@ struct RunInfo {
 }
 
 /// Saved output files of this and earlier sessions, newest first.
-#[tauri::command]
+#[tauri::command(async)]
 fn list_runs(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<RunInfo>, String> {
     let live: Vec<PathBuf> = state.sessions.lock().unwrap().values().map(|s| s.run_path.clone()).collect();
     let mut out = Vec::new();
@@ -1397,7 +1411,7 @@ fn session_path(state: &State<'_, AppState>, id: u32) -> Result<PathBuf, String>
 }
 
 /// Returns the plain text of a byte range of a session's run file (escape sequences removed).
-#[tauri::command]
+#[tauri::command(async)]
 fn read_block(state: State<'_, AppState>, session: u32, start: u64, end: u64) -> Result<String, String> {
     if end < start {
         return Err("bad range".into());
@@ -1611,7 +1625,16 @@ fn shape_key(toks: &[Tok]) -> String {
     let mut k = String::new();
     for t in toks {
         match t {
-            Tok::Text(s) => k.push_str(s),
+            // \u{1} stands for a number, so a real \u{1} (or the escape character) in the text is written as an escape pair
+            Tok::Text(s) => {
+                for c in s.chars() {
+                    match c {
+                        '\u{1}' => k.push_str("\u{2}1"),
+                        '\u{2}' => k.push_str("\u{2}2"),
+                        c => k.push(c),
+                    }
+                }
+            }
             Tok::Num(_) => k.push('\u{1}'),
         }
     }
@@ -1658,7 +1681,7 @@ impl Run {
         for t in toks {
             if let Tok::Num(n) = t {
                 let v: i64 = n.parse().unwrap_or(0);
-                let s = &mut self.slots[si];
+                let Some(s) = self.slots.get_mut(si) else { break };
                 if s.seen > 0 {
                     let d = v - s.prev;
                     match s.step {
@@ -2182,6 +2205,13 @@ fn strip_ansi(bytes: &[u8]) -> String {
                     i += 1;
                 }
             }
+            // ESC, intermediate bytes 0x20-0x2f, one final byte (ESC ( B, ESC # 8, ...)
+            Some(0x20..=0x2f) => {
+                while i < bytes.len() && (0x20..=0x2f).contains(&bytes[i]) {
+                    i += 1;
+                }
+                i += 1;
+            }
             Some(_) => i += 1,
             None => {}
         }
@@ -2461,6 +2491,30 @@ mod tests {
     fn strip_ansi_keeps_final_text_of_carriage_return_rewrites() {
         assert_eq!(strip_ansi(b"10%\r50%\r100%\nnext"), "100%\nnext");
         assert_eq!(strip_ansi(b"a\r\nb\r\n"), "a\nb\n");
+    }
+
+    #[test]
+    fn strip_ansi_drops_sequences_with_intermediate_bytes() {
+        assert_eq!(strip_ansi(b"a\x1b(B\x1b[mb"), "ab"); // what tput sgr0 prints
+        assert_eq!(strip_ansi(b"a\x1b(0b\x1b#8c"), "abc");
+    }
+
+    #[test]
+    fn scanner_keeps_command_when_an_osc_never_ends() {
+        let mut sc = Scanner::new();
+        let mut out = Vec::new();
+        let data = b"\x1b]133;C\x07out\n\x1b]0;title\x1b]133;D;0\x07";
+        sc.feed(data, 0, &mut |b| out.push(b));
+        assert_eq!(out.len(), 1);
+    }
+
+    #[test]
+    fn number_folding_survives_control_bytes_in_text() {
+        let a = tokenize("a \u{1} b");
+        let b = tokenize("a 5 b");
+        assert_ne!(shape_key(&a), shape_key(&b));
+        let mut run = Run::new(0, shape_key(&b), &b);
+        run.add(&a); // must not panic
     }
 
     #[test]
