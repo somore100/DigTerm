@@ -261,10 +261,33 @@ impl Scanner {
     }
 }
 
+/// True when `systemd-run --user --scope` works here (checked once).
+fn scope_works() -> bool {
+    static OK: OnceLock<bool> = OnceLock::new();
+    *OK.get_or_init(|| {
+        cfg!(target_os = "linux")
+            && std::process::Command::new("systemd-run")
+                .args(["--user", "--scope", "--quiet", "--collect", "--", "true"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .map_or(false, |s| s.success())
+    })
+}
+
 /// Writes the integration script for known shells and returns the command to launch.
-fn shell_command(shell: &str, dir: &Path, token: &str) -> Result<CommandBuilder, String> {
+fn shell_command(shell: &str, dir: &Path, token: &str, scope: bool) -> Result<CommandBuilder, String> {
     let name = Path::new(shell).file_name().and_then(|s| s.to_str()).unwrap_or("");
-    let mut cmd = CommandBuilder::new(shell);
+    // In its own systemd scope the shell and everything it starts form a separate group for the system's memory killer,
+    // so a runaway program is stopped alone instead of taking Digterm with it. systemd-run keeps the process id (it execs the shell).
+    let mut cmd = if scope && scope_works() {
+        let mut c = CommandBuilder::new("systemd-run");
+        c.args(["--user", "--scope", "--quiet", "--collect", "--", shell]);
+        c
+    } else {
+        CommandBuilder::new(shell)
+    };
     cmd.env("TERM", "xterm-256color");
     match name {
         "bash" => {
@@ -315,6 +338,7 @@ fn pty_spawn(
     cols: u16,
     cwd: Option<String>,
     temp: Option<bool>,
+    scope: Option<bool>,
 ) -> Result<Spawned, String> {
     let temp = temp.unwrap_or(false);
     let id = state.next_id.fetch_add(1, Ordering::Relaxed) + 1;
@@ -334,7 +358,7 @@ fn pty_spawn(
         }
     });
     let token = new_token();
-    let mut cmd = shell_command(&shell, &shell_dir, &token)?;
+    let mut cmd = shell_command(&shell, &shell_dir, &token, scope.unwrap_or(false))?;
     let start_dir = cwd.filter(|d| Path::new(d).is_dir()).or_else(home_dir);
     if let Some(dir) = start_dir {
         cmd.cwd(dir);
@@ -614,6 +638,57 @@ fn parse_stat(s: &str) -> Option<(u32, String)> {
     Some((ppid, s.get(open + 1..close)?.to_string()))
 }
 
+/// Every process in /proc (pid -> parent, name) and the shell's tree: the shell itself first, then all its descendants (Linux only).
+#[cfg(target_os = "linux")]
+fn process_tree(pid: u32) -> (HashMap<u32, (u32, String)>, Vec<u32>) {
+    let mut all: HashMap<u32, (u32, String)> = HashMap::new();
+    if let Ok(rd) = fs::read_dir("/proc") {
+        for e in rd.flatten() {
+            if let Some(n) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) {
+                if let Some(x) = fs::read_to_string(format!("/proc/{n}/stat")).ok().and_then(|t| parse_stat(&t)) {
+                    all.insert(n, x);
+                }
+            }
+        }
+    }
+    let mut mine = vec![pid];
+    let mut i = 0;
+    while i < mine.len() {
+        let cur = mine[i];
+        i += 1;
+        for (k, (pp, _)) in &all {
+            if *pp == cur && !mine.contains(k) {
+                mine.push(*k);
+            }
+        }
+    }
+    (all, mine)
+}
+
+/// Stops the programs running in a terminal, never the shell itself: `force` sends SIGKILL, otherwise SIGTERM.
+/// For a program that ignores Ctrl+C. Linux and macOS only for now.
+#[tauri::command(async)]
+fn pty_kill(state: State<'_, AppState>, id: u32, force: bool) -> Result<u32, String> {
+    let pid = state.sessions.lock().unwrap().get(&id).and_then(|s| s.pid).ok_or("no such terminal")?;
+    #[cfg(target_os = "linux")]
+    {
+        let (_, mine) = process_tree(pid);
+        let victims: Vec<String> = mine.into_iter().skip(1).map(|p| p.to_string()).collect();
+        if victims.is_empty() {
+            return Ok(0);
+        }
+        let sig = if force { "-KILL" } else { "-TERM" };
+        let ok = std::process::Command::new("kill").arg(sig).args(&victims).status().map_err(|e| e.to_string())?;
+        let _ = ok;
+        return Ok(victims.len() as u32);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (pid, force);
+        Err("Stopping programs from the list is only available on Linux for now. Use Ctrl+C or close the tab.".into())
+    }
+}
+
 #[derive(Serialize, Default)]
 struct Usage {
     /// Resident memory of everything the shell started (kB), the number of those processes, and the biggest one.
@@ -632,27 +707,7 @@ fn pty_usage(state: State<'_, AppState>, id: u32) -> Usage {
     };
     #[cfg(target_os = "linux")]
     {
-        let mut all: HashMap<u32, (u32, String)> = HashMap::new();
-        if let Ok(rd) = fs::read_dir("/proc") {
-            for e in rd.flatten() {
-                if let Some(n) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) {
-                    if let Some(x) = fs::read_to_string(format!("/proc/{n}/stat")).ok().and_then(|t| parse_stat(&t)) {
-                        all.insert(n, x);
-                    }
-                }
-            }
-        }
-        let mut mine = vec![pid];
-        let mut i = 0;
-        while i < mine.len() {
-            let cur = mine[i];
-            i += 1;
-            for (k, (pp, _)) in &all {
-                if *pp == cur && !mine.contains(k) {
-                    mine.push(*k);
-                }
-            }
-        }
+        let (all, mine) = process_tree(pid);
         let mut u = Usage::default();
         for k in mine.into_iter().skip(1) {
             let kb = fs::read_to_string(format!("/proc/{k}/status")).ok().and_then(|t| {
@@ -2363,7 +2418,7 @@ fn main() {
     }
     let app = tauri::Builder::default()
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![startup_open, pty_spawn, pty_write, pty_resize, pty_close, pty_cwd, pty_usage, log_error, read_crash_log, path_info, open_path, open_url, open_mailto, system_info, read_text_file, write_text_file, session_len, analyze_extend, home_dir, save_layout, load_layout, runs_usage, cleanup_runs, autoclean, autocompress, drop_empty_runs, is_isolated, open_isolated, clear_temp, list_archive, clear_unpacked, delete_runs, list_runs, scan_run, analyze_open_run, analyze_open_ranges, analyze_severity, read_block, analyze_open, analyze_open_text, analyze_open_file, analyze_lines, analyze_lengths, analyze_groups, analyze_patterns, analyze_pattern_lines, analyze_search])
+        .invoke_handler(tauri::generate_handler![startup_open, pty_spawn, pty_write, pty_resize, pty_close, pty_cwd, pty_usage, log_error, read_crash_log, pty_kill, path_info, open_path, open_url, open_mailto, system_info, read_text_file, write_text_file, session_len, analyze_extend, home_dir, save_layout, load_layout, runs_usage, cleanup_runs, autoclean, autocompress, drop_empty_runs, is_isolated, open_isolated, clear_temp, list_archive, clear_unpacked, delete_runs, list_runs, scan_run, analyze_open_run, analyze_open_ranges, analyze_severity, read_block, analyze_open, analyze_open_text, analyze_open_file, analyze_lines, analyze_lengths, analyze_groups, analyze_patterns, analyze_pattern_lines, analyze_search])
         .build(tauri::generate_context!())
         .expect("error while building Digterm");
     app.run(|app, event| {

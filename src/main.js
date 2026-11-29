@@ -53,6 +53,7 @@ const PREF_DEFAULTS = {
   autoSize: false, // smaller text when there are more terminals in a tab
   copyMode: "output", // output | command
   splitByEntry: true, // Analyze opens one command (true) or the whole run (false)
+  ownScope: false, // Linux: each new terminal's shell runs in its own systemd scope, so the system's memory killer can stop it without stopping Digterm
   pkgClick: true, // right Ctrl+click a package name in an install command types that command (you press Enter)
   folderLinks: true, // Ctrl+click a folder name in the output to cd into it
   buttonsShown: false, // the colour buttons strip on the left
@@ -409,6 +410,7 @@ class Pane {
       cols: this.term.cols,
       cwd: this.cwd,
       temp: !!this.tab.temp,
+      scope: !!prefs.ownScope && !IS_WIN,
     });
     this.id = info.id;
     this.runFile = info.run_file;
@@ -653,6 +655,25 @@ class Pane {
     const toBackground = () => {
       li.hidden = false; li.classList.add("bg"); this.bgEl.append(li); this.bgTitle.hidden = false;
       info.append(mem);
+      const stopBtn = Object.assign(document.createElement("button"), { textContent: "Stop", className: "analyze-btn", title: "Ask the programs of this terminal to stop (like Ctrl+C)" });
+      stopBtn.onclick = () => invoke("pty_write", { id: this.id, data: "\x03" });
+      const killBtn = Object.assign(document.createElement("button"), { textContent: "Force kill", className: "analyze-btn", title: "Kill the programs of this terminal now (SIGKILL). The shell stays." });
+      let armed = 0;
+      killBtn.onclick = async () => {
+        if (!armed || Date.now() - armed > 3000) { // two clicks: nothing is killed by accident
+          armed = Date.now();
+          killBtn.textContent = "Really kill?";
+          setTimeout(() => { if (killBtn.isConnected) { killBtn.textContent = "Force kill"; armed = 0; } }, 3000);
+          return;
+        }
+        armed = 0;
+        killBtn.textContent = "Force kill";
+        try {
+          const n = await invoke("pty_kill", { id: this.id, force: true });
+          toast(n ? `Killed ${n} process${n > 1 ? "es" : ""}` : "Nothing to kill", 2500);
+        } catch (e) { toast(String(e), 4000); }
+      };
+      li.append(stopBtn, killBtn);
       pollMem();
       memTimer = setInterval(pollMem, 2000);
       if (this.running) this.running.memTimer = memTimer;
@@ -1512,6 +1533,10 @@ function showPreferences() {
     pkg.type = "checkbox"; pkg.checked = prefs.pkgClick;
     pkg.onchange = () => { prefs.pkgClick = pkg.checked; savePrefs(); };
 
+    const scope = document.createElement("input");
+    scope.type = "checkbox"; scope.checked = prefs.ownScope;
+    scope.onchange = () => { prefs.ownScope = scope.checked; savePrefs(); };
+
     const split = document.createElement("input");
     split.type = "checkbox"; split.checked = prefs.splitByEntry;
     split.onchange = () => setSplitByEntry(split.checked);
@@ -1595,6 +1620,7 @@ function showPreferences() {
  opt("Scrollback lines (full output is always saved to disk)", scroll),
       opt("Ctrl+click a folder or file name in the output to open it (archives are listed)", links),
       opt("Ctrl+click a package name in an install command to type that command (you press Enter)", pkg),
+      ...(IS_WIN ? [] : [opt("Linux: start new terminals in their own systemd scope (a runaway program is stopped without taking Digterm along; applies to terminals opened from now on)", scope)]),
       heading("Autocorrect"), opt("Commands that are not found (typos, Windows names on Linux)", fix), opt("How sure a fix must be to run by itself", fixLevel),
       heading("Privacy"), opt("Mask IPs, emails, user names and secrets when copying (details in the viewer)", mask),
       heading("Commands list"), opt("Order", order),
