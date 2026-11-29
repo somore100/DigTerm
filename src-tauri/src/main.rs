@@ -2282,8 +2282,63 @@ fn startup_open() -> Option<String> {
     STARTUP.get().map(|p| p.to_string_lossy().into_owned())
 }
 
+/// Where errors are written (crash.log next to the saved data). Computed without the app handle so a panic hook can use it.
+fn crash_log_path() -> PathBuf {
+    if let Some(p) = ISOLATED.get() {
+        return p.join("crash.log");
+    }
+    let base = if cfg!(target_os = "windows") {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
+    } else {
+        std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+    };
+    base.unwrap_or_else(std::env::temp_dir).join("dev.digterm.terminal").join("crash.log")
+}
+
+/// Adds one entry to crash.log (best effort, never panics). The file is cut when it grows past 256 KB.
+fn log_crash(what: &str, text: &str) {
+    let p = crash_log_path();
+    if let Some(dir) = p.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    if fs::metadata(&p).map_or(false, |m| m.len() > 256 * 1024) {
+        let _ = fs::remove_file(&p);
+    }
+    let ts = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let clip: String = text.chars().take(4000).collect();
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&p) {
+        use std::io::Write;
+        let _ = writeln!(f, "[{ts}] {what} (digterm {}): {clip}", env!("CARGO_PKG_VERSION"));
+    }
+}
+
+/// Errors caught in the window (a script error, a promise that failed) are written to the same file.
+#[tauri::command]
+fn log_error(text: String) {
+    log_crash("window", &text);
+}
+
+/// The end of crash.log, for the About dialog.
+#[tauri::command]
+fn read_crash_log() -> String {
+    let t = fs::read_to_string(crash_log_path()).unwrap_or_default();
+    let n = t.chars().count();
+    t.chars().skip(n.saturating_sub(4000)).collect()
+}
+
 fn main() {
     resolve_startup();
+    // a panic anywhere (also in a background thread or an async command) is written to crash.log, then handled as before
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let place = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default();
+        let msg = info.payload().downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| info.payload().downcast_ref::<String>().cloned()).unwrap_or_default();
+        let thread = std::thread::current().name().unwrap_or("?").to_string();
+        log_crash("panic", &format!("{msg} at {place} in thread {thread}"));
+        previous(info);
+    }));
     if std::env::args().skip(1).any(|a| a == "--isolated") {
         #[cfg(target_os = "linux")]
         sweep_isolated();
@@ -2308,7 +2363,7 @@ fn main() {
     }
     let app = tauri::Builder::default()
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![startup_open, pty_spawn, pty_write, pty_resize, pty_close, pty_cwd, pty_usage, path_info, open_path, open_url, open_mailto, system_info, read_text_file, write_text_file, session_len, analyze_extend, home_dir, save_layout, load_layout, runs_usage, cleanup_runs, autoclean, autocompress, drop_empty_runs, is_isolated, open_isolated, clear_temp, list_archive, clear_unpacked, delete_runs, list_runs, scan_run, analyze_open_run, analyze_open_ranges, analyze_severity, read_block, analyze_open, analyze_open_text, analyze_open_file, analyze_lines, analyze_lengths, analyze_groups, analyze_patterns, analyze_pattern_lines, analyze_search])
+        .invoke_handler(tauri::generate_handler![startup_open, pty_spawn, pty_write, pty_resize, pty_close, pty_cwd, pty_usage, log_error, read_crash_log, path_info, open_path, open_url, open_mailto, system_info, read_text_file, write_text_file, session_len, analyze_extend, home_dir, save_layout, load_layout, runs_usage, cleanup_runs, autoclean, autocompress, drop_empty_runs, is_isolated, open_isolated, clear_temp, list_archive, clear_unpacked, delete_runs, list_runs, scan_run, analyze_open_run, analyze_open_ranges, analyze_severity, read_block, analyze_open, analyze_open_text, analyze_open_file, analyze_lines, analyze_lengths, analyze_groups, analyze_patterns, analyze_pattern_lines, analyze_search])
         .build(tauri::generate_context!())
         .expect("error while building Digterm");
     app.run(|app, event| {

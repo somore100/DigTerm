@@ -2181,6 +2181,14 @@ function showAbout() {
       <table class="about-versions"></table>
       <div class="note">github.com/somore100/DigTerm</div>`;
     body.append(wrap);
+    const errs = Object.assign(document.createElement("button"), { textContent: "Show last errors" });
+    const errBox = Object.assign(document.createElement("pre"), { className: "about-errors", hidden: true });
+    errs.onclick = async () => {
+      const t = await invoke("read_crash_log").catch(() => "");
+      errBox.textContent = t || "No errors have been recorded.";
+      errBox.hidden = false;
+    };
+    wrap.append(errs, errBox);
     const table = wrap.querySelector(".about-versions");
     const row = (k, v) => { const tr = table.insertRow(); tr.insertCell().textContent = k; tr.insertCell().textContent = v; };
     const ua = navigator.userAgent;
@@ -2354,6 +2362,18 @@ await listen("tauri://drag-drop", (e) => {
   if (path) openAnalyze({ label: `File: ${basename(path)}`, importPath: path });
 });
 await listen("pty-block", (e) => panes.get(e.payload.session)?.addBlock(e.payload));
+// Errors in the window: written to crash.log and shown once in a while, so a failure is not silent
+let lastErrorToast = 0;
+function reportError(text) {
+  invoke("log_error", { text: String(text).slice(0, 4000) }).catch(() => {});
+  if (Date.now() - lastErrorToast > 8000) {
+    lastErrorToast = Date.now();
+    toast("Something went wrong inside Digterm. Details are in crash.log (About → Show last errors).", 6000);
+  }
+}
+window.addEventListener("error", (e) => reportError(`${e.message} at ${e.filename}:${e.lineno}`));
+window.addEventListener("unhandledrejection", (e) => reportError(`unhandled: ${e.reason?.stack || e.reason}`));
+
 await listen("pty-block-start", (e) => panes.get(e.payload.session)?.startRunning(e.payload));
 await listen("pty-exit", (e) => {
   const p = panes.get(e.payload);
