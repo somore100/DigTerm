@@ -110,7 +110,7 @@ mark.w-note { color: var(--note-fg); background: var(--note-bg); }
 .theme-light { background: #fbfbfc; }
 .theme-dark { background: #111418; }
 #menu .zoom-row { padding: 0 4px; }
-#dialog-host { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; background: #0008; }
+#dialog-host { position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; background: #0008; }
 #dialog-host[hidden] { display: none; }
 .dialog { width: min(560px, 92vw); max-height: 84vh; overflow-y: auto; background: var(--bg2); color: var(--fg); border: 1px solid var(--line2); border-radius: 12px; box-shadow: 0 12px 40px #000a; }
 .dialog header { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); font-weight: 600; }

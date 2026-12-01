@@ -1321,6 +1321,13 @@ fn plain_run_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
     Ok(out)
 }
 
+/// Size in bytes of the unpacked copies of compressed sessions (the cache folder).
+#[tauri::command(async)]
+fn cache_size(app: AppHandle) -> u64 {
+    let Ok(dir) = data_dir(&app) else { return 0 };
+    fs::read_dir(dir.join("cache")).map(|rd| rd.flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum()).unwrap_or(0)
+}
+
 /// Empties the folder of unpacked copies (called once when the app starts).
 #[tauri::command]
 fn clear_unpacked(app: AppHandle) {
@@ -2418,7 +2425,7 @@ fn main() {
     }
     let app = tauri::Builder::default()
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![startup_open, pty_spawn, pty_write, pty_resize, pty_close, pty_cwd, pty_usage, log_error, read_crash_log, pty_kill, path_info, open_path, open_url, open_mailto, system_info, read_text_file, write_text_file, session_len, analyze_extend, home_dir, save_layout, load_layout, runs_usage, cleanup_runs, autoclean, autocompress, drop_empty_runs, is_isolated, open_isolated, clear_temp, list_archive, clear_unpacked, delete_runs, list_runs, scan_run, analyze_open_run, analyze_open_ranges, analyze_severity, read_block, analyze_open, analyze_open_text, analyze_open_file, analyze_lines, analyze_lengths, analyze_groups, analyze_patterns, analyze_pattern_lines, analyze_search])
+        .invoke_handler(tauri::generate_handler![startup_open, pty_spawn, pty_write, pty_resize, pty_close, pty_cwd, pty_usage, log_error, read_crash_log, pty_kill, cache_size, path_info, open_path, open_url, open_mailto, system_info, read_text_file, write_text_file, session_len, analyze_extend, home_dir, save_layout, load_layout, runs_usage, cleanup_runs, autoclean, autocompress, drop_empty_runs, is_isolated, open_isolated, clear_temp, list_archive, clear_unpacked, delete_runs, list_runs, scan_run, analyze_open_run, analyze_open_ranges, analyze_severity, read_block, analyze_open, analyze_open_text, analyze_open_file, analyze_lines, analyze_lengths, analyze_groups, analyze_patterns, analyze_pattern_lines, analyze_search])
         .build(tauri::generate_context!())
         .expect("error while building Digterm");
     app.run(|app, event| {

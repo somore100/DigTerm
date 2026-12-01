@@ -2036,9 +2036,13 @@ function showHistory() {
     const copySel = mk("Copy commands", "Copies the command lists of the selected sessions");
     const delSel = mk("Delete selected", "Deletes the saved output of the selected sessions (open terminals are kept)");
     const clear = mk("Clear history", "Deletes the saved output of all closed terminals; open terminals are kept");
+    const cacheBtn = mk("Clear cache", "Deletes the unpacked copies of compressed sessions that the viewer made. They are made again when needed. Close viewers that show an old session first.");
+    const showCache = () => invoke("cache_size").then((n) => { cacheBtn.textContent = n ? `Clear cache (${formatKb(Math.ceil(n / 1024))})` : "Clear cache"; }).catch(() => {});
+    showCache();
+    cacheBtn.onclick = async () => { await invoke("clear_unpacked").catch(() => {}); toast("Cache cleared", 2000); showCache(); };
     const bar = document.createElement("div");
     bar.className = "hist-bar";
-    bar.append(allLabel, sortSel, rangeSel, compactLabel, emptyLabel, count, copySel, delSel, clear);
+    bar.append(allLabel, sortSel, rangeSel, compactLabel, emptyLabel, count, copySel, delSel, clear, cacheBtn);
     const list = document.createElement("div");
     list.className = "history";
     body.append(note, bar, list);
