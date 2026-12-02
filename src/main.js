@@ -318,7 +318,7 @@ class Pane {
       this.term.clearSelection();
       return false;
     });
-    this.term.onData((data) => { if (this.id !== null) invoke("pty_write", { id: this.id, data }); });
+    this.term.onData((data) => { if (this.id !== null && !this.dead) invoke("pty_write", { id: this.id, data }); });
     // debounced: the shell redraws its prompt on every size change, so only send the settled size
     this.term.onResize(({ rows, cols }) => {
       clearTimeout(this.resizeTimer);
@@ -2083,7 +2083,8 @@ function showHistory() {
       pick.onchange = () => { for (const m of members) pick.checked ? picked.add(m.name) : picked.delete(m.name); refreshBar(); };
       const head = document.createElement("button");
       head.className = "hist-head";
-      head.textContent = `${new Date(r.modified * 1000).toLocaleString()} · ${fmtSize(r.size)}${r.name.endsWith(".gz") ? " · compressed" : ""}${r.open ? " · open now" : ""}${same.length ? ` · ×${members.length} similar` : ""}`;
+      if (r.ended) head.title = r.ended_tail || r.ended;
+      head.textContent = `${new Date(r.modified * 1000).toLocaleString()} · ${fmtSize(r.size)}${r.name.endsWith(".gz") ? " · compressed" : ""}${r.open ? " · open now" : ""}${r.ended ? ` · ⚠ ${r.ended}` : ""}${same.length ? ` · ×${members.length} similar` : ""}`;
       if (same.length) head.title = `${members.length} sessions from the same minute with the same size; the commands of the first are shown. Untick Compact to list each one.`;
       top.append(pick, head);
       const cmds = document.createElement("div");
@@ -2406,8 +2407,21 @@ window.addEventListener("unhandledrejection", (e) => reportError(`unhandled: ${e
 
 await listen("pty-block-start", (e) => panes.get(e.payload.session)?.startRunning(e.payload));
 await listen("pty-exit", (e) => {
-  const p = panes.get(e.payload);
-  if (p) closePane(p); // the shell ended, like closing a terminal window's last shell
+  const { id, code, busy, tail } = e.payload;
+  const p = panes.get(id);
+  if (!p) return;
+  if (!busy && code < 128) return closePane(p); // a normal exit (at the prompt, even with the last command's error code), like closing a terminal window's last shell
+  // the shell ended by itself in an unusual way (a script error, a crash): keep the pane and say why
+  p.dead = true;
+  const bar = document.createElement("div");
+  bar.className = "ended-bar";
+  const msg = Object.assign(document.createElement("div"), { textContent: `The shell ended with code ${code}${busy ? " while a command was running" : ""}.` });
+  const detail = Object.assign(document.createElement("pre"), { textContent: tail || "" });
+  detail.hidden = !tail;
+  const close = Object.assign(document.createElement("button"), { textContent: "Close this terminal" });
+  close.onclick = () => closePane(p);
+  bar.append(msg, detail, close);
+  p.el.append(bar);
 });
 
 // ---------------------------------------------------------------- start

@@ -1,14 +1,38 @@
 # Digterm
 
-A terminal that helps you **understand** large command output, not just display it, and helps you **work** with it:
-queue commands, keep one-click buttons for services you start often, and get gentle fixes for mistyped commands.
+**A Linux terminal built for large command output: searchable logs, automatic output folding, compression and command history.**
 
-Digterm is a normal terminal (your own shell; `vim`, `ssh` and `htop` all work) with an analysis layer on top.
-Everything a command prints is also saved to disk unchanged, so nothing is lost to scrollback limits, and you can
-open any command's output in a viewer built for very large outputs, or follow a command that is still running.
+Digterm is a normal terminal (your own shell; `vim`, `ssh` and `htop` all work) that keeps everything a command prints.
+Long builds, test runs and logs stop scrolling away: every command becomes an entry you can reopen, search, fold and compare.
 
-> **Status:** early development (0.3). Linux is the primary platform. Windows and macOS builds are
+```
+15,009 lines · 12 after collapsing          <- the viewer, with repeated lines folded (the saved output is untouched)
+item ⟨1…5000, +1⟩ ×5,000
+user ⟨alice ×50, bob ×50⟩ failed to log in ×100
+```
+
+- **Search huge logs.** Every byte is saved to disk, and the viewer opens outputs of millions of lines because only the
+  visible lines are loaded. → [Searching](docs/features/terminal-search.md)
+- **Fold repeated lines.** Thousands of identical or near-identical lines become one row with a count. Folding only
+  changes what you see. → [Output folding](docs/features/output-folding.md)
+- **Jump to the errors.** F8 goes to the next error line, or show only errors and warnings. → [Error navigation](docs/features/error-navigation.md)
+- **Compare two runs.** Pick two commands and see what changed, ignoring timestamps and ids. → [Output comparison](docs/features/output-comparison.md)
+- **Keep a history.** Browse, copy and clean up the output of earlier sessions. → [Command history](docs/features/command-history.md)
+- **Save space.** Old sessions can be gzipped, and the viewer has a compact display. → [Compression](docs/features/log-compression.md)
+
+**Quick start:** install a package from [Releases](https://github.com/somore100/DigTerm/releases), run any command, and press
+**Analyze** next to it in the Commands panel. Or open a file or a pipe directly:
+
+```bash
+digterm build.log
+some-command 2>&1 | digterm -
+```
+
+> **Status:** early development (0.4). Linux is the primary platform. Windows and macOS builds are
 > produced by CI but are not finished yet (see [Platform support](#platform-support)). Not yet code-signed.
+> What is stable, experimental and planned is listed under [Project status](#project-status).
+
+Documentation: [features](docs/features/) · [keyboard shortcuts](docs/keyboard-shortcuts.md) · [screenshots still to capture](docs/SCREENSHOTS.md)
 
 ## Why Digterm?
 
@@ -22,7 +46,7 @@ open any command's output in a viewer built for very large outputs, or follow a 
 - **Still a normal terminal.** Your shell, your tools, `vim` and `ssh` all work. The extra features appear only when you
   ask for them (Analyze, Patterns, Find), so nothing gets in the way.
 - **Works with logs from anywhere.** Paste a log copied from another terminal, or drop a log file onto the window.
-- **Private and offline.** No account, no network access, no telemetry. Your output never leaves your computer.
+- **Private by default.** No account and no telemetry. Your output stays on your computer. Digterm only touches the network when you ask it to: Send in *Leave feedback…* (HTTPS to the relay in `feedback.json`), opening a link, or running the *network* preset (3 pings to 1.1.1.1).
 - **Open source.** MIT licensed, and built on open components.
 
 ## Features
@@ -61,7 +85,10 @@ open any command's output in a viewer built for very large outputs, or follow a 
 - **Compare two commands**: tick exactly two commands in the Commands list and press Compare. They open side by side
   with changed, added and removed lines marked; dates, times and ids are ignored (options to also ignore all numbers,
   show only differences, and jump to the next difference). Up to 8 MB per command.
-- **Linux / Windows commands** (menu): searchable reference table. **Always on top** and the copy/paste key style are
+- **Add to queue** (Ctrl+Shift+E, or *+ Queue* in the Commands panel): commands that run in this terminal after the current one
+  finishes. Nothing is typed into a program that is running.
+- **Temporary tab** and **isolated window** (menu, or `digterm --isolated`): nothing is saved. See [Command history](docs/features/command-history.md).
+- **Linux / Windows commands** (menu): searchable reference table, including Digterm's own `folder` command. **Always on top** and the copy/paste key style are
   in Preferences.
 
 **Files, folders and links in the output**
@@ -112,7 +139,7 @@ open any command's output in a viewer built for very large outputs, or follow a 
   in `feedback.json`, and no email password is stored in the app. Open in email app, Open in Gmail and Copy report
   are the fallbacks.
 
-**Privacy:** everything stays on your machine. Nothing is uploaded, and no network access is needed.
+**Privacy:** your output stays on your machine and nothing is uploaded automatically. The only network use is what you trigger yourself (feedback Send, opening a link, the network preset). Saved output is not encrypted and can contain secrets: see [Command history](docs/features/command-history.md#privacy).
 
 ## AI access (read-only MCP server)
 
@@ -134,20 +161,21 @@ Tools: `list_runs`, `list_commands`, `read_output`, `search`. Things to know:
 
 ## Keyboard shortcuts
 
+The most used ones (the full list, the viewer keys and how to rebind them are in [docs/keyboard-shortcuts.md](docs/keyboard-shortcuts.md)):
+
 | Action | Default |
 |---|---|
 | New tab / split pane / close pane | Ctrl+Shift+T / Ctrl+Shift+D / Ctrl+Shift+W |
-| Previous / next tab | Ctrl+PageUp / Ctrl+PageDown |
-| Go to tab 1–9 | Alt+1 … Alt+9 |
-| Show open tabs | Ctrl+Shift+O |
+| Previous / next tab, go to tab 1–9 | Ctrl+PageUp / Ctrl+PageDown, Alt+1 … Alt+9 |
 | Find in terminal | Ctrl+Shift+F |
-| Copy selection | Ctrl+Shift+C (plain Ctrl+C still interrupts the shell) |
+| Copy / paste | Ctrl+Shift+C / Ctrl+Shift+V (plain Ctrl+C still interrupts; a Windows style is in Preferences) |
 | Show or hide the command list | Ctrl+Shift+B |
+| Add commands to the queue | Ctrl+Shift+E |
 | Zoom in / out / reset | Ctrl+= / Ctrl+- / Ctrl+0 |
-| Fullscreen | F11 |
-| Preferences / keyboard shortcuts | Ctrl+, / Ctrl+? |
+| Next / previous error in the viewer | F8 / Shift+F8 |
+| Keyboard shortcuts (rebind them here) | Ctrl+? |
 
-All of these except Alt+1–9 can be changed in the shortcuts dialog.
+Plain Ctrl+F is deliberately not the search key: in a terminal it belongs to the program you run (bash, vim, less, tmux).
 
 ## How it works
 
@@ -207,6 +235,13 @@ On Debian or Ubuntu use the equivalent `-dev` packages from the
 
 Roughly in the order I plan to do them. Nothing here is promised, and the order may change.
 
+**Done in 0.4**
+- Foldable minute groups and a fold-again mark in the viewer; History: compact grouping, Hide empty, Select all, counters, automatic
+  removal of sessions that never ran a command, Clear cache; About with component versions; Ctrl+click on a package name types its
+  install command (never runs it); listing the contents of archives; the `folder` command and folder mode; Run for scripts and
+  selected text (explicit clicks only); background tasks (commands over 10 s) with memory use, Stop and Force kill (Linux); add to
+  queue (Ctrl+Shift+E); temporary tabs and isolated windows; menu sections; crash log (About, then Show last errors) and a notice with the last output when a shell ends unexpectedly.
+
 **Done in 0.3**
 - Edit small text files; Hide (blackout) selected text; always on top and copy/paste key style; Linux / Windows command
   dictionary; autocorrect for commands that are not found (passive, prefill, aggressive); History sorting, date
@@ -236,6 +271,18 @@ Roughly in the order I plan to do them. Nothing here is promised, and the order 
 **Maybe**
 - Optional local AI assistance (never sends logs anywhere without an explicit choice).
 - Skipping full-screen programs such as `vim` in the command list.
+
+## Project status
+
+| | |
+|---|---|
+| **Stable (works on Linux, tested on Fedora and Pop!_OS)** | tabs and panes, command blocks and the Commands panel, the viewer (search, folding, errors, compare, compact view), History, cleanup and compression, Ctrl+click and right-click on files and links, `digterm file` / `cmd \| digterm -` |
+| **Experimental** | Windows and macOS builds (untested), the Linux arm64 and Windows arm64 builds, running shells in their own systemd scope (Preferences, off by default; untested on real systems), Stop / Force kill for background tasks (Linux only), autocorrect, the colour buttons, output triggers |
+| **Planned** | see the [Roadmap](#roadmap) |
+
+Known limits: opening a very large output needs memory about the size of that output while the viewer indexes it, and the
+command text in the list is read back from the terminal's echo, so it can look odd after line editing. Both are on the
+to-do list. Please report problems in the [issue tracker](https://github.com/somore100/DigTerm/issues).
 
 ## Built with
 

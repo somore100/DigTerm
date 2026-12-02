@@ -315,6 +315,14 @@ fn shell_command(shell: &str, dir: &Path, token: &str, scope: bool) -> Result<Co
     Ok(cmd)
 }
 
+#[derive(Clone, Serialize)]
+struct PtyExit {
+    id: u32,
+    code: i64,
+    busy: bool,
+    tail: String,
+}
+
 #[derive(Serialize)]
 struct Spawned {
     id: u32,
@@ -395,18 +403,24 @@ fn pty_spawn(
         Session { input, master: pair.master, run_path: path.clone(), pid, killer, temp },
     );
 
+    let path_for_end = path.clone();
     std::thread::spawn(move || {
         let mut buf = [0u8; 16384];
         let mut offset: u64 = 0;
         let mut lines: u64 = 0;
         let mut scanner = Scanner::with_token(token);
         let mut last_emit = Instant::now();
+        let mut tail: Vec<u8> = Vec::new(); // the last bytes of output, to explain why a shell ended
         loop {
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     let chunk = &buf[..n];
                     let _ = file.write_all(chunk);
+                    tail.extend_from_slice(chunk);
+                    if tail.len() > 4096 {
+                        tail.drain(..tail.len() - 2048);
+                    }
                     lines += chunk.iter().filter(|&&b| b == b'\n').count() as u64;
                     scanner.feed(chunk, offset, &mut |mut block| {
                         block.session = id;
@@ -430,8 +444,14 @@ fn pty_spawn(
         }
         let _ = file.flush();
         let _ = app.emit("pty-lines", LinesEvent { id, lines });
-        let _ = child.wait();
-        let _ = app.emit("pty-exit", id);
+        let code = child.wait().map(|st| st.exit_code() as i64).unwrap_or(-1);
+        let busy = scanner.cur.is_some(); // the shell ended in the middle of a command
+        let text = strip_ansi(&tail);
+        let text: String = text.lines().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
+        if !temp && (busy || code >= 128) {
+            let _ = fs::write(end_path(&path_for_end), format!("{code}\n{}\n{text}", u8::from(busy)));
+        }
+        let _ = app.emit("pty-exit", PtyExit { id, code, busy, tail: text });
     });
 
     Ok(Spawned { id, run_file: path.to_string_lossy().into_owned() })
@@ -596,6 +616,7 @@ fn pty_close(state: State<'_, AppState>, id: u32) {
         let _ = session.killer.kill();
         if session.temp || run_is_empty(&session.run_path) {
             let _ = fs::remove_file(&session.run_path);
+            let _ = fs::remove_file(end_path(&session.run_path));
         }
     }
 }
@@ -608,7 +629,7 @@ async fn drop_empty_runs(app: AppHandle, state: State<'_, AppState>) -> Result<u
     let mut n = 0;
     for (p, _size, age) in run_files(&app)? {
         let plain = p.extension().map_or(false, |e| e == "raw");
-        if plain && age >= 600 && !live.contains(&p) && run_is_empty(&p) && fs::remove_file(&p).is_ok() {
+        if plain && age >= 600 && !live.contains(&p) && run_is_empty(&p) && fs::remove_file(&p).is_ok() && { let _ = fs::remove_file(end_path(&p)); true } {
             n += 1;
         }
     }
@@ -1135,6 +1156,27 @@ fn create_private_dir(path: &Path) -> std::io::Result<()> {
 }
 
 /// True for the name of a saved output file: `run-*.raw`, or `run-*.raw.gz` once it has been compressed.
+/// Note kept next to a saved session when its shell ended: `run-*.end` (exit code, whether a command was running, the last output).
+fn end_path(run: &Path) -> PathBuf {
+    let name = run.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let stem = name.strip_suffix(".raw.gz").or_else(|| name.strip_suffix(".raw")).unwrap_or(&name).to_string();
+    run.with_file_name(format!("{stem}.end"))
+}
+
+/// Short text for History when the shell did not end quietly: (summary, last output). None for a normal exit.
+fn read_end(run: &Path) -> Option<(String, String)> {
+    let t = fs::read_to_string(end_path(run)).ok()?;
+    let mut it = t.splitn(3, '\n');
+    let code: i64 = it.next()?.trim().parse().ok()?;
+    let busy = it.next()?.trim() == "1";
+    let tail = it.next().unwrap_or("").trim().to_string();
+    if !busy && code < 128 {
+        return None; // an exit at the prompt is normal, even with the last command's error code (bash exit) 
+    }
+    let what = if busy { " while a command was running" } else { "" };
+    Some((format!("shell ended with code {code}{what}"), tail))
+}
+
 fn is_run_name(name: &str) -> bool {
     name.starts_with("run-") && (name.ends_with(".raw") || name.ends_with(".raw.gz"))
 }
@@ -1178,6 +1220,7 @@ fn cleanup_runs(app: AppHandle, state: State<'_, AppState>, days: u64) -> Result
             continue;
         }
         if fs::remove_file(&path).is_ok() {
+            let _ = fs::remove_file(end_path(&path));
             n += 1;
             bytes += size;
         }
@@ -1222,6 +1265,7 @@ fn autoclean(app: AppHandle, state: State<'_, AppState>, older_secs: u64, max_by
     let (mut n, mut bytes) = (0u64, 0u64);
     for i in plan_cleanup(&info, older_secs, max_bytes, whole) {
         if fs::remove_file(&files[i].0).is_ok() {
+            let _ = fs::remove_file(end_path(&files[i].0));
             n += 1;
             bytes += files[i].1;
         }
@@ -1241,6 +1285,7 @@ fn delete_runs(app: AppHandle, state: State<'_, AppState>, names: Vec<String>) -
         }
         let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         if fs::remove_file(&path).is_ok() {
+            let _ = fs::remove_file(end_path(&path));
             n += 1;
             bytes += size;
         }
@@ -1256,6 +1301,9 @@ struct RunInfo {
     modified: u64,
     /// True while a terminal still writes to this file.
     open: bool,
+    /// Set when the shell ended in a way worth knowing (an error code, or in the middle of a command), and the last output then.
+    ended: Option<String>,
+    ended_tail: String,
 }
 
 /// Saved output files of this and earlier sessions, newest first.
@@ -1266,7 +1314,11 @@ fn list_runs(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<RunInfo>,
     for (path, size, age) in run_files(&app)? {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        out.push(RunInfo { open: live.contains(&path), name, size, modified: now.saturating_sub(age) });
+        let (ended, ended_tail) = match read_end(&path) {
+            Some((a, b)) => (Some(a), b),
+            None => (None, String::new()),
+        };
+        out.push(RunInfo { open: live.contains(&path), name, size, modified: now.saturating_sub(age), ended, ended_tail });
     }
     out.sort_by(|a, b| b.modified.cmp(&a.modified).then(b.name.cmp(&a.name)));
     Ok(out)
