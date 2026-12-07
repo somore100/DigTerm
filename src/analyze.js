@@ -55,17 +55,21 @@ export function finishFollow(b) {
   followers.get(`${b.session}:${b.id}`)?.(b);
 }
 
+let viewSeq = 0; // every viewer gets its own number, so the backend keeps a separate line index for each
+
 export async function openAnalyze(block) {
+  const viewId = ++viewSeq;
+  const call = (cmd, args = {}) => invoke(cmd, { ...args, view: viewId });
   let total;
   // whole-run view: optionally only the output of each command, without prompts and typed commands
   const hideCmd = !!block.whole && !!block.allRanges?.length && loadSettings().hideCmd;
   try {
-    if (hideCmd) total = await invoke("analyze_open_ranges", { session: block.session, ranges: block.allRanges });
-    else if (block.cmdRanges) total = await invoke("analyze_open_ranges", { session: block.session, ranges: block.cmdRanges });
-    else if (block.importText !== undefined) total = await invoke("analyze_open_text", { text: block.importText });
-    else if (block.run) total = await invoke("analyze_open_run", { name: block.run, start: block.start, end: block.end });
-    else if (block.importPath) total = await invoke("analyze_open_file", { path: block.importPath });
-    else total = await invoke("analyze_open", { session: block.session, start: block.start, end: block.end });
+    if (hideCmd) total = await call("analyze_open_ranges", { session: block.session, ranges: block.allRanges });
+    else if (block.cmdRanges) total = await call("analyze_open_ranges", { session: block.session, ranges: block.cmdRanges });
+    else if (block.importText !== undefined) total = await call("analyze_open_text", { text: block.importText });
+    else if (block.run) total = await call("analyze_open_run", { name: block.run, start: block.start, end: block.end });
+    else if (block.importPath) total = await call("analyze_open_file", { path: block.importPath });
+    else total = await call("analyze_open", { session: block.session, start: block.start, end: block.end });
   } catch (err) {
     alert(String(err));
     return;
@@ -222,7 +226,7 @@ export async function openAnalyze(block) {
   // Text of consecutive lines `from`.. as shown. The tree view needs the line before them to know whether the minute changed.
   async function czRange(from, lines) {
     if (!(grp && cp.times && compactOn() && !folded())) return lines.map(cz);
-    const prev = from > 0 ? (await invoke("analyze_lines", { from: from - 1, count: 1 }))[0] ?? null : null;
+    const prev = from > 0 ? (await call("analyze_lines", { from: from - 1, count: 1 }))[0] ?? null : null;
     return groupByMinute(lines, prev, cp, aliases, { dropDate });
   }
   // --- hidden text: black blocks over chosen parts of lines (right-click > Hide). View only: the saved output is
@@ -380,7 +384,7 @@ export async function openAnalyze(block) {
   }
 
   async function fetchLines(from, to) {
-    const lines = await invoke("analyze_lines", { from, count: to - from });
+    const lines = await call("analyze_lines", { from, count: to - from });
     const shown = await czRange(from, lines);
     shown.forEach((t, i) => cache.set(from + i, maskLine(from + i, t)));
   }
@@ -567,7 +571,7 @@ export async function openAnalyze(block) {
   async function textFor(from, to) {
     const parts = [];
     for (let i = from; i < to; i += 20000) {
-      const chunk = await invoke("analyze_lines", { from: i, count: Math.min(20000, to - i) });
+      const chunk = await call("analyze_lines", { from: i, count: Math.min(20000, to - i) });
       parts.push(...(await czRange(i, chunk)).map((t, k) => maskLine(i + k, t)));
     }
     return parts.join("\n");
@@ -578,7 +582,7 @@ export async function openAnalyze(block) {
     let cursor = 0;
     for (const g of eff) {
       if (g.first > cursor) parts.push(await textFor(cursor, g.first));
-      const line = g.summary !== undefined && g.summary !== null ? maskSummary(g.first, g.summary) : maskLine(g.first, cz((await invoke("analyze_lines", { from: g.first, count: 1 }))[0]));
+      const line = g.summary !== undefined && g.summary !== null ? maskSummary(g.first, g.summary) : maskLine(g.first, cz((await call("analyze_lines", { from: g.first, count: 1 }))[0]));
       parts.push(`${line}  ×${g.count}`);
       cursor = g.first + g.count;
     }
@@ -644,7 +648,7 @@ export async function openAnalyze(block) {
   let sev = null; // {err: [lines], warn: [lines]}, reset when the word lists change
   const wordList = (t) => t.split(",").map((w) => w.trim()).filter(Boolean);
   async function loadSeverity() {
-    if (!sev) sev = await invoke("analyze_severity", { err: wordList(settings.err), warn: wordList(settings.warn) });
+    if (!sev) sev = await call("analyze_severity", { err: wordList(settings.err), warn: wordList(settings.warn) });
     return sev;
   }
   const sevLines = async (withWarn) => {
@@ -685,7 +689,7 @@ export async function openAnalyze(block) {
       try { groupsByMode[mode] = groupsAround(await sevLines(mode === "sev-warn")); } finally { modeEl.disabled = false; }
     } else if (mode !== "off" && !groupsByMode[mode]) {
       modeEl.disabled = true;
-      groupsByMode[mode] = await invoke("analyze_groups", { mode });
+      groupsByMode[mode] = await call("analyze_groups", { mode });
       modeEl.disabled = false;
     }
     collapsed = mode !== "off";
@@ -731,7 +735,7 @@ export async function openAnalyze(block) {
     patEl.hidden = !patEl.hidden;
     if (!patEl.hidden && !patterns) {
       patEl.textContent = "Scanning…";
-      patterns = await invoke("analyze_patterns");
+      patterns = await call("analyze_patterns");
       renderPatterns();
     }
   };
@@ -739,7 +743,7 @@ export async function openAnalyze(block) {
     const row = e.target.closest(".pat");
     if (!row) return;
     const p = patterns[Number(row.dataset.i)];
-    matches = await invoke("analyze_pattern_lines", { template: p.template });
+    matches = await call("analyze_pattern_lines", { template: p.template });
     matchIdx = -1;
     lastQuery = null;
     searchEl.value = "";
@@ -752,7 +756,7 @@ export async function openAnalyze(block) {
     const q = searchEl.value;
     if (!q) { matches = []; matchIdx = -1; lastQuery = null; matchesEl.textContent = ""; render(); return; }
     if (q !== lastQuery) {
-      matches = await invoke("analyze_search", { query: q, caseSensitive: false });
+      matches = await call("analyze_search", { query: q, caseSensitive: false });
       matchIdx = -1;
       lastQuery = q;
       if (!matches.length) { matchesEl.textContent = "no matches"; render(); return; }
@@ -788,7 +792,7 @@ export async function openAnalyze(block) {
       cache.delete(total - 2);
       total = n;
       sev = null;
-      lens = wrapEff() ? new Uint32Array(await invoke("analyze_lengths")) : null;
+      lens = wrapEff() ? new Uint32Array(await call("analyze_lengths")) : null;
       rebuild();
       if (followBox.checked && atEnd) body.scrollTop = body.scrollHeight;
       render();
@@ -798,7 +802,7 @@ export async function openAnalyze(block) {
       busy = true;
       try {
         const end = finalEnd ?? (await invoke("session_len", { id: block.session }));
-        await grow(await invoke("analyze_extend", { end }));
+        await grow(await call("analyze_extend", { end }));
       } catch { /* the next poll tries again */ } finally { busy = false; }
     }
     const timer = setInterval(() => poll(), 700);
@@ -916,7 +920,7 @@ export async function openAnalyze(block) {
   let dateNote = "";
   async function loadAliases() {
     if (sampleLines) return;
-    sampleLines = await invoke("analyze_lines", { from: 0, count: Math.min(total, 20000) });
+    sampleLines = await call("analyze_lines", { from: 0, count: Math.min(total, 20000) });
     aliases = pickAliases(sampleLines);
     const dates = logDates(sampleLines);
     dropDate = dates.length === 1;
@@ -950,7 +954,7 @@ export async function openAnalyze(block) {
     tpos = null;
     wrapEl.disabled = compactOn();
     wrapEl.title = compactOn() ? "Wrapping is off while the compact view is on" : "Show long lines as indented sub-lines instead of scrolling sideways";
-    if (wrapEff() && !lens) invoke("analyze_lengths").then((l) => { lens = new Uint32Array(l); relayoutWrap(); }).catch(() => {});
+    if (wrapEff() && !lens) call("analyze_lengths").then((l) => { lens = new Uint32Array(l); relayoutWrap(); }).catch(() => {});
     relayoutWrap();
   }
   segRaw.onclick = () => setRaw(true);
@@ -974,7 +978,7 @@ export async function openAnalyze(block) {
     btn.disabled = true;
     cpInfo.textContent = "Measuring…";
     try {
-      if (!lens) lens = new Uint32Array(await invoke("analyze_lengths"));
+      if (!lens) lens = new Uint32Array(await call("analyze_lengths"));
       let all = 0;
       for (let i = 0; i < total; i++) all += lens[i] + 1;
       await loadAliases();
@@ -984,7 +988,7 @@ export async function openAnalyze(block) {
       const ratio = before ? after / before : 1;
       let bestMode = "off", bestSize = all;
       for (const mode of ["exact", "numbers", "fields", "blocks", "blocks-numbers"]) {
-        groupsByMode[mode] ??= await invoke("analyze_groups", { mode });
+        groupsByMode[mode] ??= await call("analyze_groups", { mode });
         let size = all;
         for (const g of groupsByMode[mode]) {
           let removed = 0;
@@ -1132,9 +1136,10 @@ export async function openAnalyze(block) {
     zoom(e.deltaY < 0 ? 1 : -1);
   }, { passive: false });
 
-  const close = () => { stopFollow(); resizeObs.disconnect(); root.remove(); document.removeEventListener("keydown", onKey); };
+  const close = () => { stopFollow(); resizeObs.disconnect(); root.remove(); document.removeEventListener("keydown", onKey); invoke("analyze_close", { view: viewId }).catch(() => {}); };
   const NAV = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
   const onKey = (e) => {
+    if ([...document.querySelectorAll("#analyze")].pop() !== root) return; // only the viewer on top reacts to keys (Esc must not close them all)
     const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName);
     if (!typing && !e.altKey && NAV.has(e.key) && (!e.ctrlKey || e.key === "Home" || e.key === "End")) {
       e.preventDefault();
@@ -1205,7 +1210,7 @@ export async function openAnalyze(block) {
   rebuild();
   render();
   searchEl.focus();
-  invoke("analyze_lengths")
+  call("analyze_lengths")
     .then((buf) => {
       lens = new Uint32Array(buf);
       relayoutWrap();

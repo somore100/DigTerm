@@ -30,7 +30,7 @@ struct Session {
 struct AppState {
     sessions: Mutex<HashMap<u32, Session>>,
     next_id: AtomicU32,
-    analysis: Mutex<Option<Arc<Analysis>>>,
+    analysis: Mutex<HashMap<u32, Arc<Analysis>>>, // one line index per open viewer
 }
 
 /// Line-offset index over one command's byte range of the run file.
@@ -1544,12 +1544,12 @@ async fn scan_run(app: AppHandle, name: String) -> Result<Vec<(Block, String)>, 
 
 /// Opens a command's output from a saved file of an earlier session in the viewer.
 #[tauri::command]
-async fn analyze_open_run(app: AppHandle, state: State<'_, AppState>, name: String, start: u64, end: u64) -> Result<u64, String> {
+async fn analyze_open_run(app: AppHandle, state: State<'_, AppState>, name: String, start: u64, end: u64, view: Option<u32>) -> Result<u64, String> {
     if end < start {
         return Err("bad range".into());
     }
     let path = plain_run_path(&app, &name)?;
-    set_analysis(&state, path, start, end)
+    set_analysis(&state, view, path, start, end)
 }
 
 /// Size in bytes of a session's run file (for analysing its full output).
@@ -1586,8 +1586,15 @@ fn read_block(state: State<'_, AppState>, session: u32, start: u64, end: u64) ->
     Ok(strip_ansi(&buf))
 }
 
-fn current_analysis(state: &State<'_, AppState>) -> Result<Arc<Analysis>, String> {
-    state.analysis.lock().unwrap().clone().ok_or_else(|| "no block open".to_string())
+/// Frees the line index of a viewer that was closed.
+#[tauri::command]
+fn analyze_close(state: State<'_, AppState>, view: Option<u32>) {
+    state.analysis.lock().unwrap().remove(&view.unwrap_or(0));
+}
+
+/// The line index of one viewer. Each viewer has its own `view` number (none = 0), so two viewers never see each other's file.
+fn current_analysis(state: &State<'_, AppState>, view: Option<u32>) -> Result<Arc<Analysis>, String> {
+    state.analysis.lock().unwrap().get(&view.unwrap_or(0)).cloned().ok_or_else(|| "no block open".to_string())
 }
 
 /// Calls `on_nl` with the absolute offset of every `\n` in `from..to`, reading the file in 4 MB pieces
@@ -1624,21 +1631,21 @@ fn index_file(path: &Path, start: u64, end: u64) -> Result<Vec<u64>, String> {
     Ok(starts)
 }
 
-fn set_analysis(state: &State<'_, AppState>, path: PathBuf, start: u64, end: u64) -> Result<u64, String> {
+fn set_analysis(state: &State<'_, AppState>, view: Option<u32>, path: PathBuf, start: u64, end: u64) -> Result<u64, String> {
     let starts = index_file(&path, start, end)?;
     let n = starts.len() as u64;
-    *state.analysis.lock().unwrap() = Some(Arc::new(Analysis { path, starts, end, ends: None }));
+    state.analysis.lock().unwrap().insert(view.unwrap_or(0), Arc::new(Analysis { path, starts, end, ends: None }));
     Ok(n)
 }
 
 /// Builds the line index for a command's output and returns its line count.
 #[tauri::command]
-async fn analyze_open(state: State<'_, AppState>, session: u32, start: u64, end: u64) -> Result<u64, String> {
+async fn analyze_open(state: State<'_, AppState>, session: u32, start: u64, end: u64, view: Option<u32>) -> Result<u64, String> {
     if end < start {
         return Err("bad range".into());
     }
     let path = session_path(&state, session)?;
-    set_analysis(&state, path, start, end)
+    set_analysis(&state, view, path, start, end)
 }
 
 /// The same single-range view with its end moved to `end` (the command's output has grown, or the final end is
@@ -1675,21 +1682,21 @@ fn extend_analysis(old: &Analysis, end: u64) -> Result<Analysis, String> {
 
 /// Moves the end of the open single-range view (see `extend_analysis`) and returns the new line count.
 #[tauri::command]
-async fn analyze_extend(state: State<'_, AppState>, end: u64) -> Result<u64, String> {
-    let old = current_analysis(&state)?;
+async fn analyze_extend(state: State<'_, AppState>, end: u64, view: Option<u32>) -> Result<u64, String> {
+    let old = current_analysis(&state, view)?;
     if end == old.end {
         return Ok(old.starts.len() as u64);
     }
     let next = extend_analysis(&old, end)?;
     let n = next.starts.len() as u64;
-    *state.analysis.lock().unwrap() = Some(Arc::new(next));
+    state.analysis.lock().unwrap().insert(view.unwrap_or(0), Arc::new(next));
     Ok(n)
 }
 
 /// Opens several output ranges of a session's run file as one view, leaving out what lies between
 /// them (prompts and typed commands).
 #[tauri::command]
-async fn analyze_open_ranges(state: State<'_, AppState>, session: u32, ranges: Vec<(u64, u64)>) -> Result<u64, String> {
+async fn analyze_open_ranges(state: State<'_, AppState>, session: u32, ranges: Vec<(u64, u64)>, view: Option<u32>) -> Result<u64, String> {
     let path = session_path(&state, session)?;
     let mut starts = Vec::new();
     let mut ends = Vec::new();
@@ -1705,35 +1712,35 @@ async fn analyze_open_ranges(state: State<'_, AppState>, session: u32, ranges: V
     }
     let n = starts.len() as u64;
     let end = ends.last().copied().unwrap_or(0);
-    *state.analysis.lock().unwrap() = Some(Arc::new(Analysis { path, starts, end, ends: Some(ends) }));
+    state.analysis.lock().unwrap().insert(view.unwrap_or(0), Arc::new(Analysis { path, starts, end, ends: Some(ends) }));
     Ok(n)
 }
 
 /// Analyzes text pasted by the user (for example a log copied from another terminal).
 #[tauri::command]
-async fn analyze_open_text(app: AppHandle, state: State<'_, AppState>, text: String) -> Result<u64, String> {
+async fn analyze_open_text(app: AppHandle, state: State<'_, AppState>, text: String, view: Option<u32>) -> Result<u64, String> {
     let dir = data_dir(&app)?.join("imports");
     create_private_dir(&dir).map_err(|e| e.to_string())?;
     let path = dir.join("last-paste.txt");
     create_private(&path, false).and_then(|mut f| f.write_all(text.as_bytes())).map_err(|e| e.to_string())?;
-    set_analysis(&state, path, 0, text.len() as u64)
+    set_analysis(&state, view, path, 0, text.len() as u64)
 }
 
 /// Analyzes any text file on disk (read only), for example a log file dropped onto the window.
 #[tauri::command]
-async fn analyze_open_file(state: State<'_, AppState>, path: String) -> Result<u64, String> {
+async fn analyze_open_file(state: State<'_, AppState>, path: String, view: Option<u32>) -> Result<u64, String> {
     let path = PathBuf::from(path);
     let len = fs::metadata(&path).map_err(|e| e.to_string())?.len();
     if len > 1 << 30 {
         return Err("That file is larger than 1 GiB, which the viewer can't load yet.".into());
     }
-    set_analysis(&state, path, 0, len)
+    set_analysis(&state, view, path, 0, len)
 }
 
 /// Length of every line in UTF-16 units (what JavaScript counts), as little-endian u32s.
 #[tauri::command]
-async fn analyze_lengths(state: State<'_, AppState>) -> Result<tauri::ipc::Response, String> {
-    let a = current_analysis(&state)?;
+async fn analyze_lengths(state: State<'_, AppState>, view: Option<u32>) -> Result<tauri::ipc::Response, String> {
+    let a = current_analysis(&state, view)?;
     let total = a.starts.len();
     let mut out: Vec<u8> = Vec::with_capacity(total * 4);
     let mut from = 0;
@@ -1749,8 +1756,8 @@ async fn analyze_lengths(state: State<'_, AppState>) -> Result<tauri::ipc::Respo
 }
 
 #[tauri::command]
-async fn analyze_lines(state: State<'_, AppState>, from: u64, count: u64) -> Result<Vec<String>, String> {
-    let a = current_analysis(&state)?;
+async fn analyze_lines(state: State<'_, AppState>, from: u64, count: u64, view: Option<u32>) -> Result<Vec<String>, String> {
+    let a = current_analysis(&state, view)?;
     a.read(from as usize, (from + count) as usize)
 }
 
@@ -2117,8 +2124,8 @@ fn pattern_of(line: &str) -> String {
 
 /// Groups every line of the output by pattern (not just neighbours), most frequent first.
 #[tauri::command]
-async fn analyze_patterns(state: State<'_, AppState>) -> Result<Vec<Pattern>, String> {
-    let a = current_analysis(&state)?;
+async fn analyze_patterns(state: State<'_, AppState>, view: Option<u32>) -> Result<Vec<Pattern>, String> {
+    let a = current_analysis(&state, view)?;
     let total = a.starts.len();
     let mut map: HashMap<String, (u64, u64, u64)> = HashMap::new();
     let mut from = 0;
@@ -2147,8 +2154,8 @@ async fn analyze_patterns(state: State<'_, AppState>) -> Result<Vec<Pattern>, St
 
 /// Line numbers (0-based) belonging to one pattern, capped at 200k.
 #[tauri::command]
-async fn analyze_pattern_lines(state: State<'_, AppState>, template: String) -> Result<Vec<u64>, String> {
-    let a = current_analysis(&state)?;
+async fn analyze_pattern_lines(state: State<'_, AppState>, template: String, view: Option<u32>) -> Result<Vec<u64>, String> {
+    let a = current_analysis(&state, view)?;
     let total = a.starts.len();
     let mut hits = Vec::new();
     let mut from = 0;
@@ -2227,8 +2234,8 @@ fn group_minutes(a: &Analysis) -> Result<Vec<Group>, String> {
 /// Finds runs of consecutive lines to fold. `mode` is "exact" (identical lines) or "numbers"
 /// (lines identical except for standalone numbers). Returns runs of 2 or more lines.
 #[tauri::command]
-async fn analyze_groups(state: State<'_, AppState>, mode: String) -> Result<Vec<Group>, String> {
-    let a = current_analysis(&state)?;
+async fn analyze_groups(state: State<'_, AppState>, mode: String, view: Option<u32>) -> Result<Vec<Group>, String> {
+    let a = current_analysis(&state, view)?;
     if mode == "fields" {
         return group_fields(&a);
     }
@@ -2303,8 +2310,8 @@ struct Severity {
 
 /// Finds the lines that contain an error word or a warning word (whole words, any case).
 #[tauri::command]
-async fn analyze_severity(state: State<'_, AppState>, err: Vec<String>, warn: Vec<String>) -> Result<Severity, String> {
-    let a = current_analysis(&state)?;
+async fn analyze_severity(state: State<'_, AppState>, err: Vec<String>, warn: Vec<String>, view: Option<u32>) -> Result<Severity, String> {
+    let a = current_analysis(&state, view)?;
     let lower = |v: Vec<String>| -> Vec<String> { v.into_iter().map(|w| w.trim().to_lowercase()).filter(|w| !w.is_empty()).collect() };
     let (err, warn) = (lower(err), lower(warn));
     let (mut e_hits, mut w_hits) = (Vec::new(), Vec::new());
@@ -2328,8 +2335,8 @@ async fn analyze_severity(state: State<'_, AppState>, err: Vec<String>, warn: Ve
 
 /// Returns the line numbers (0-based) containing the query, capped at 200k matches.
 #[tauri::command]
-async fn analyze_search(state: State<'_, AppState>, query: String, case_sensitive: bool) -> Result<Vec<u64>, String> {
-    let a = current_analysis(&state)?;
+async fn analyze_search(state: State<'_, AppState>, query: String, case_sensitive: bool, view: Option<u32>) -> Result<Vec<u64>, String> {
+    let a = current_analysis(&state, view)?;
     let needle = if case_sensitive { query } else { query.to_lowercase() };
     let mut hits = Vec::new();
     let total = a.starts.len();
@@ -2538,7 +2545,7 @@ fn main() {
     }
     let app = tauri::Builder::default()
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![startup_open, pty_spawn, pty_write, pty_resize, pty_close, pty_cwd, pty_usage, log_error, read_crash_log, pty_kill, cache_size, path_info, open_path, open_url, open_mailto, system_info, read_text_file, write_text_file, session_len, analyze_extend, home_dir, save_layout, load_layout, runs_usage, cleanup_runs, autoclean, autocompress, drop_empty_runs, is_isolated, open_isolated, clear_temp, list_archive, clear_unpacked, delete_runs, list_runs, scan_run, analyze_open_run, analyze_open_ranges, analyze_severity, read_block, analyze_open, analyze_open_text, analyze_open_file, analyze_lines, analyze_lengths, analyze_groups, analyze_patterns, analyze_pattern_lines, analyze_search])
+        .invoke_handler(tauri::generate_handler![startup_open, pty_spawn, pty_write, pty_resize, pty_close, pty_cwd, pty_usage, log_error, read_crash_log, pty_kill, cache_size, path_info, open_path, open_url, open_mailto, system_info, read_text_file, write_text_file, session_len, analyze_extend, home_dir, save_layout, load_layout, runs_usage, cleanup_runs, autoclean, autocompress, drop_empty_runs, is_isolated, open_isolated, clear_temp, list_archive, clear_unpacked, delete_runs, list_runs, scan_run, analyze_open_run, analyze_open_ranges, analyze_severity, read_block, analyze_open, analyze_close, analyze_open_text, analyze_open_file, analyze_lines, analyze_lengths, analyze_groups, analyze_patterns, analyze_pattern_lines, analyze_search])
         .build(tauri::generate_context!())
         .expect("error while building Digterm");
     app.run(|app, event| {

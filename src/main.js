@@ -1613,7 +1613,7 @@ function showPreferences() {
     fixLevel.onchange = () => { prefs.autoFixLevel = fixLevel.value; savePrefs(); };
 
     body.append(
-      heading("Appearance"), opt("Theme", theme), opt("Font size", font), opt("Keep window on top of others", onTop),
+      heading("Appearance"), opt("Theme", theme), opt("Font size", font), opt("Always on top (keep the window above other windows)", onTop),
       opt("Smaller text when a tab has more terminals", auto),
       heading("Tabs"), opt("Tab title", titleStyle),
       heading("Startup"), opt("Restore directories on start", restore),
