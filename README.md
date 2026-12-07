@@ -280,7 +280,8 @@ Roughly in the order I plan to do them. Nothing here is promised, and the order 
 | **Experimental** | Windows and macOS builds (untested), the Linux arm64 and Windows arm64 builds, running shells in their own systemd scope (Preferences, off by default; untested on real systems), Stop / Force kill for background tasks (Linux only), autocorrect, the colour buttons, output triggers |
 | **Planned** | see the [Roadmap](#roadmap) |
 
-Known limits: opening a very large output needs memory about the size of that output while the viewer indexes it, and the
+Known limits: the viewer's line index takes 8 bytes per line in memory (about 150 MB for a 1 GB log of ordinary lines; the index is
+built in pieces, so the output itself is not loaded), a single line longer than 8 MB is cut when shown, Copy refuses a command's output over 64 MB (copy a selection in the viewer instead), and the
 command text in the list is read back from the terminal's echo, so it can look odd after line editing. Both are on the
 to-do list. Please report problems in the [issue tracker](https://github.com/somore100/DigTerm/issues).
 

@@ -25,7 +25,7 @@ with `some-command 2>&1 | digterm -`.
 - The search ignores upper and lower case and matches plain text (no regular expressions). It reports up to 200,000
   matching lines.
 - Only the lines on screen are loaded into the window, so opening a large output does not fill the window's memory.
-  (Indexing the output does need memory in the backend, see [Known limits](../../README.md#project-status).)
+  See [Known limits](../../README.md#project-status) for what does stay in memory.
 - [Error navigation](error-navigation.md) jumps between lines that look like errors without typing anything.
 
 ## Why plain Ctrl+F is not the default

@@ -854,7 +854,8 @@ class Pane {
         start = 0;
         end = await invoke("session_len", { id: b.session });
       }
-      const text = await invoke("read_block", { session: b.session, start, end });
+      let text;
+      try { text = await invoke("read_block", { session: b.session, start, end }); } catch (e) { return toast(String(e), 5000); } // for example: too large to copy in one piece
       await navigator.clipboard.writeText(maskCopy(text.trimEnd()));
       copiedToast();
       copy.textContent = "Copied";
@@ -2131,7 +2132,7 @@ function showHistory() {
         for (let i = 0; i < v.length;) {
           const r = v[i];
           let j = i + 1;
-          while (j < v.length && fmtSize(v[j].size) === fmtSize(r.size) && v[j].open === r.open && v[j].name.endsWith(".gz") === r.name.endsWith(".gz") && Math.abs(v[j].modified - r.modified) <= 60) j++;
+          while (j < v.length && !r.ended && !v[j].ended && fmtSize(v[j].size) === fmtSize(r.size) && v[j].open === r.open && v[j].name.endsWith(".gz") === r.name.endsWith(".gz") && Math.abs(v[j].modified - r.modified) <= 60) j++;
           addRun(r, v.slice(i + 1, j));
           rows++;
           i = j;

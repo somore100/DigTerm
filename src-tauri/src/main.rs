@@ -34,6 +34,10 @@ struct AppState {
 }
 
 /// Line-offset index over one command's byte range of the run file.
+const READ_BATCH: u64 = 32 << 20; // most bytes of lines read in one go
+const MAX_LINE: u64 = 8 << 20; // a longer single line is cut when read for the viewer
+const MAX_BLOCK_READ: u64 = 64 << 20; // `read_block` (Copy) refuses more than this
+
 struct Analysis {
     path: PathBuf,
     starts: Vec<u64>, // absolute file offset of each line start
@@ -51,25 +55,44 @@ impl Analysis {
         }
     }
 
+    /// The text of lines `from..to`. Lines are read in batches of at most 32 MB, and a single line longer than
+    /// 8 MB is cut there with a note, so one huge line cannot use up the memory.
     fn read(&self, from: usize, to: usize) -> Result<Vec<String>, String> {
         let to = to.min(self.starts.len());
+        let mut out = Vec::with_capacity(to.saturating_sub(from));
         if from >= to {
-            return Ok(Vec::new());
+            return Ok(out);
         }
-        let base = self.starts[from];
-        let stop = self.line_end(to - 1);
         let mut f = File::open(&self.path).map_err(|e| e.to_string())?;
-        f.seek(SeekFrom::Start(base)).map_err(|e| e.to_string())?;
-        let mut buf = vec![0u8; (stop - base) as usize];
-        f.read_exact(&mut buf).map_err(|e| e.to_string())?;
-        let mut out = Vec::with_capacity(to - from);
-        for i in from..to {
-            let s = (self.starts[i] - base) as usize;
-            let mut e = (self.line_end(i) - base) as usize;
-            if e > s && buf[e - 1] == b'\n' {
-                e -= 1;
+        let mut i = from;
+        while i < to {
+            let base = self.starts[i];
+            let mut j = i + 1;
+            while j < to && self.line_end(j) - base <= READ_BATCH {
+                j += 1;
             }
-            out.push(strip_ansi(&buf[s..e]));
+            let stop = self.line_end(j - 1);
+            if j == i + 1 && stop - base > MAX_LINE {
+                // one very long line: show its beginning only
+                f.seek(SeekFrom::Start(base)).map_err(|e| e.to_string())?;
+                let mut buf = vec![0u8; MAX_LINE as usize];
+                f.read_exact(&mut buf).map_err(|e| e.to_string())?;
+                out.push(format!("{} …[{} more bytes of this line are not shown]", strip_ansi(&buf), stop - base - MAX_LINE));
+                i = j;
+                continue;
+            }
+            f.seek(SeekFrom::Start(base)).map_err(|e| e.to_string())?;
+            let mut buf = vec![0u8; (stop - base) as usize];
+            f.read_exact(&mut buf).map_err(|e| e.to_string())?;
+            for k in i..j {
+                let s = (self.starts[k] - base) as usize;
+                let mut e = (self.line_end(k) - base) as usize;
+                if e > s && buf[e - 1] == b'\n' {
+                    e -= 1;
+                }
+                out.push(strip_ansi(&buf[s..e]));
+            }
+            i = j;
         }
         Ok(out)
     }
@@ -445,7 +468,11 @@ fn pty_spawn(
         let _ = file.flush();
         let _ = app.emit("pty-lines", LinesEvent { id, lines });
         let code = child.wait().map(|st| st.exit_code() as i64).unwrap_or(-1);
-        let busy = scanner.cur.is_some(); // the shell ended in the middle of a command
+        // the shell ended in the middle of a command, unless that command was `exit` / `logout` typed on purpose
+        let busy = match scanner.cur {
+            Some((_, start, _, cmd_start)) => !is_deliberate_exit(&read_range(&path_for_end, cmd_start, start)),
+            None => false,
+        };
         let text = strip_ansi(&tail);
         let text: String = text.lines().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
         if !temp && (busy || code >= 128) {
@@ -1156,6 +1183,24 @@ fn create_private_dir(path: &Path) -> std::io::Result<()> {
 }
 
 /// True for the name of a saved output file: `run-*.raw`, or `run-*.raw.gz` once it has been compressed.
+/// Up to 4 KB of a saved file from `from` to `to` as text with escape codes removed (empty when it cannot be read).
+fn read_range(path: &Path, from: u64, to: u64) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = File::open(path) else { return String::new() };
+    if f.seek(SeekFrom::Start(from)).is_err() {
+        return String::new();
+    }
+    let mut buf = Vec::new();
+    let _ = f.take(to.saturating_sub(from).min(4096)).read_to_end(&mut buf);
+    strip_ansi(&buf)
+}
+
+/// True when a command line is `exit` or `logout` (with or without a status): leaving on purpose is not a crash.
+fn is_deliberate_exit(cmd: &str) -> bool {
+    let c = cmd.trim();
+    ["exit", "logout"].iter().any(|w| c.strip_prefix(w).map_or(false, |r| r.is_empty() || r.starts_with(char::is_whitespace) || r.starts_with(';')))
+}
+
 /// Note kept next to a saved session when its shell ended: `run-*.end` (exit code, whether a command was running, the last output).
 fn end_path(run: &Path) -> PathBuf {
     let name = run.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1530,6 +1575,9 @@ fn read_block(state: State<'_, AppState>, session: u32, start: u64, end: u64) ->
     if end < start {
         return Err("bad range".into());
     }
+    if end - start > MAX_BLOCK_READ {
+        return Err(format!("That output is {} MB, too large to copy in one piece. Open it in the viewer and copy a selection.", (end - start) >> 20));
+    }
     let path = session_path(&state, session)?;
     let mut f = File::open(path).map_err(|e| e.to_string())?;
     f.seek(SeekFrom::Start(start)).map_err(|e| e.to_string())?;
@@ -1542,20 +1590,36 @@ fn current_analysis(state: &State<'_, AppState>) -> Result<Arc<Analysis>, String
     state.analysis.lock().unwrap().clone().ok_or_else(|| "no block open".to_string())
 }
 
+/// Calls `on_nl` with the absolute offset of every `\n` in `from..to`, reading the file in 4 MB pieces
+/// so memory does not grow with the size of the range.
+fn each_newline(f: &mut File, from: u64, to: u64, mut on_nl: impl FnMut(u64)) -> Result<(), String> {
+    f.seek(SeekFrom::Start(from)).map_err(|e| e.to_string())?;
+    let mut buf = vec![0u8; 4 << 20];
+    let mut pos = from;
+    while pos < to {
+        let n = ((to - pos) as usize).min(buf.len());
+        f.read_exact(&mut buf[..n]).map_err(|e| e.to_string())?;
+        for (i, &b) in buf[..n].iter().enumerate() {
+            if b == b'\n' {
+                on_nl(pos + i as u64);
+            }
+        }
+        pos += n as u64;
+    }
+    Ok(())
+}
+
 /// Line-start offsets of the byte range `start..end` of a file.
 fn index_file(path: &Path, start: u64, end: u64) -> Result<Vec<u64>, String> {
     let mut f = File::open(path).map_err(|e| e.to_string())?;
-    f.seek(SeekFrom::Start(start)).map_err(|e| e.to_string())?;
-    let mut buf = vec![0u8; (end - start) as usize];
-    f.read_exact(&mut buf).map_err(|e| e.to_string())?;
     let mut starts = Vec::new();
-    if !buf.is_empty() {
+    if end > start {
         starts.push(start);
-        for (i, &b) in buf.iter().enumerate() {
-            if b == b'\n' && i + 1 < buf.len() {
-                starts.push(start + i as u64 + 1);
+        each_newline(&mut f, start, end, |p| {
+            if p + 1 < end {
+                starts.push(p + 1);
             }
-        }
+        })?;
     }
     Ok(starts)
 }
@@ -1597,17 +1661,14 @@ fn extend_analysis(old: &Analysis, end: u64) -> Result<Analysis, String> {
             f.read_exact(&mut one).map_err(|e| e.to_string())?;
             one[0] == b'\n'
         };
-        f.seek(SeekFrom::Start(old.end)).map_err(|e| e.to_string())?;
-        let mut buf = vec![0u8; (end - old.end) as usize];
-        f.read_exact(&mut buf).map_err(|e| e.to_string())?;
-        if !buf.is_empty() && prev_newline {
+        if prev_newline {
             starts.push(old.end);
         }
-        for (i, &b) in buf.iter().enumerate() {
-            if b == b'\n' && i + 1 < buf.len() {
-                starts.push(old.end + i as u64 + 1);
+        each_newline(&mut f, old.end, end, |p| {
+            if p + 1 < end {
+                starts.push(p + 1);
             }
-        }
+        })?;
     }
     Ok(Analysis { path: old.path.clone(), starts, end, ends: None })
 }
@@ -2687,6 +2748,16 @@ mod tests {
     }
 
     #[test]
+    fn exit_typed_on_purpose_is_not_a_crash() {
+        assert!(is_deliberate_exit("exit"));
+        assert!(is_deliberate_exit(" exit 3 \n"));
+        assert!(is_deliberate_exit("logout"));
+        assert!(!is_deliberate_exit("set -e; false"));
+        assert!(!is_deliberate_exit("exits"));
+        assert!(!is_deliberate_exit(""));
+    }
+
+    #[test]
     fn strip_ansi_survives_truncated_input() {
         assert_eq!(strip_ansi(b"ab\x1b"), "ab");
         assert_eq!(strip_ansi(b"ab\x1b["), "ab");
@@ -2979,6 +3050,26 @@ mod tests {
         assert_eq!(parse_startup(&a(&["--gtk-flag", "x.log"])), Startup::File("x.log".into()));
         assert_eq!(parse_startup(&a(&["--gtk-flag"])), Startup::Nothing);
         assert_eq!(parse_startup(&a(&["-psn_0_1234"])), Startup::Nothing);
+    }
+
+    #[test]
+    fn index_file_finds_line_starts_across_chunk_edges() {
+        let dir = std::env::temp_dir().join(format!("digterm-idx-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("t.raw");
+        let mut text = String::new();
+        for i in 0..400_000 {
+            text.push_str(&format!("line {i}\n"));
+        }
+        fs::write(&p, &text).unwrap();
+        let starts = index_file(&p, 0, text.len() as u64).unwrap();
+        assert_eq!(starts.len(), 400_000);
+        assert_eq!(starts[1], 7);
+        assert_eq!(*starts.last().unwrap(), (text.len() - "line 399999\n".len()) as u64);
+        // a range that ends without a newline, and one that ends right after one
+        assert_eq!(index_file(&p, 0, 10).unwrap(), vec![0, 7]);
+        assert_eq!(index_file(&p, 0, 7).unwrap(), vec![0]);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -71,4 +71,4 @@ Digterm: a Linux terminal that saves every command's output and folds the repeat
 
 - Capture the screenshots and the folding GIF.
 - Publish a release that has working installers, and say which platforms are tested.
-- Fix or mention the known limits (memory use on very large outputs).
+- Measure memory and time on a multi-GB output before claiming anything about large files, and mention the known limits (see the README).

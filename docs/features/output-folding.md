@@ -39,4 +39,4 @@ Copy, to get the original text.
 ## Limitations
 
 - Folding only joins lines that sit next to each other in the output.
-- The line index is built in memory, so very large outputs (hundreds of MB) need a matching amount of memory while the viewer is open.
+- The viewer keeps a line index in memory (8 bytes per line). Folding also keeps its groups in memory, so output with hundreds of millions of lines is still too much. A single line longer than 8 MB is cut when shown.
