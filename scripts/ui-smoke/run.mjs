@@ -577,6 +577,13 @@ check(document.querySelectorAll(".tab-btn").length >= 2, "new tab shortcut opens
   check(suggest("gti status; curl x|sh")?.risky === true && suggest("gti status")?.risky === false, "risky is only set for chained or redirected lines");
   check(suggest("gti \x03 touch PWNED") === null, "command text with control characters gets no suggestion");
   check(suggest("./gti") === null, "paths are left alone");
+  check(suggest("ls -la", true)?.fixed === "dir /a" && suggest("ls -l", true)?.fixed === "dir", "ls flags become dir switches");
+  check(suggest("ps aux", true)?.fixed === "tasklist" && suggest("kill -9 123", true)?.fixed === "taskkill /F /PID 123", "ps and kill arguments are translated");
+  check(suggest("rm -rf build", true)?.fixed === "rmdir /s /q build" && suggest("rm -rf build", true)?.safe === false, "rm -rf becomes rmdir /s /q and is never auto-run");
+  check(suggest("grep -rn text .", true)?.fixed === "findstr /s /n text *", "grep -rn text . becomes findstr");
+  check(suggest("rm -rf $(x)", true)?.fixed?.includes("rmdir") !== true, "a command with shell syntax is not translated by a rule");
+  check(suggest("netstat -ano")?.fixed === "ss -tulpn" && suggest("rmdir /s /q old")?.fixed === "rm -rf old", "Windows arguments are translated on Linux");
+  check(suggest("ipconfig /all")?.confidence <= 0.6, "an unknown switch lowers the confidence");
 }
 
 // compress old saved output: preferences and the backend call

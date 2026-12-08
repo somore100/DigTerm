@@ -338,3 +338,5 @@ table.dict td:not(:first-child):hover { background: var(--hover); }
 .about-errors { max-height: 180px; overflow: auto; margin: 8px 0 0; padding: 6px; font-size: 11px; white-space: pre-wrap; text-align: left; background: var(--bg3); border-radius: 6px; user-select: text; }
 .ended-bar { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 6; padding: 8px 10px; font-size: 12px; background: var(--bg2); border: 1px solid #d29922; border-radius: 6px; }
 .ended-bar pre { margin: 6px 0; max-height: 120px; overflow: auto; font-size: 11px; white-space: pre-wrap; opacity: 0.85; user-select: text; }
+.pane-queue { position: absolute; top: 4px; right: 58px; z-index: 2; opacity: 0; font-size: 11px; color: inherit; background: var(--btn); border: 1px solid var(--line2); border-radius: 4px; cursor: pointer; }
+.pane:hover .pane-queue { opacity: 0.8; }

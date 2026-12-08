@@ -38,6 +38,19 @@ export const COMMANDS = [
   ["Open a file or folder", "xdg-open path", "start path", "Invoke-Item path"],
   ["Permissions", "chmod +x file", "icacls file /grant ...", "Set-Acl"],
   ["Join commands", "a && b", "a && b", "a; if ($?) { b }"],
+  ["Who am I", "whoami", "whoami", "whoami"],
+  ["Today's date and time", "date", "date /t  and  time /t", "Get-Date"],
+  ["Unpack a .zip", "unzip f.zip", "tar -xf f.zip", "Expand-Archive f.zip"],
+  ["Unpack a .tar.gz", "tar -xzf f.tar.gz", "tar -xzf f.tar.gz", "tar -xzf f.tar.gz"],
+  ["Make a .zip", "zip -r a.zip dir", "tar -a -c -f a.zip dir", "Compress-Archive dir a.zip"],
+  ["Environment of the shell", "env", "set", "Get-ChildItem Env:"],
+  ["Computer name", "hostname", "hostname", "hostname"],
+  ["Open a file in the viewer (Digterm)", "digterm file.log", "digterm file.log", "digterm file.log"],
+  ["Send output to the viewer (Digterm)", "cmd 2>&1 | digterm -", "(not yet)", "(not yet)"],
+  ["Window that saves nothing (Digterm)", "digterm --isolated", "digterm --isolated", "digterm --isolated"],
+  ["Run after the current command (Digterm)", "Ctrl+Shift+E, or + Queue", "Ctrl+Shift+E, or + Queue", "Ctrl+Shift+E, or + Queue"],
+  ["Type an install command (Digterm)", "Ctrl+click the package name in the output", "Ctrl+click the package name", "Ctrl+click the package name"],
+  ["List what is in an archive (Digterm)", "Ctrl+click the .zip / .tar.gz name", "Ctrl+click the archive name", "Ctrl+click the archive name"],
 ];
 
 export const COLUMNS = ["Task", "Linux / macOS", "Windows cmd", "PowerShell"];

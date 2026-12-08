@@ -272,7 +272,12 @@ class Pane {
     zoomBtn.textContent = "⤢";
     zoomBtn.title = "Zoom this pane to fill the tab (Ctrl+Shift+Z)";
     zoomBtn.onclick = (e) => { e.stopPropagation(); toggleZoomPane(this); };
-    this.el.append(this.termEl, zoomBtn, close);
+    const queueBtn = document.createElement("button");
+    queueBtn.className = "pane-queue";
+    queueBtn.textContent = "+Q";
+    queueBtn.title = "Add commands to run in this terminal after the current one (Ctrl+Shift+E)";
+    queueBtn.onclick = (e) => { e.stopPropagation(); focusPane(this); showQueueDialog(); };
+    this.el.append(this.termEl, queueBtn, zoomBtn, close);
 
     // the pane's part of the Commands panel: background tasks (running over 10 s) above the list of commands
     this.listEl = document.createElement("div");

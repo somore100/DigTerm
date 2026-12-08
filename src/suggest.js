@@ -14,9 +14,43 @@ const DANGEROUS = new Set(["rm", "dd", "mkfs", "shred", "kill", "killall", "chmo
 
 // Windows word -> Linux/macOS command
 const WIN_TO_UNIX = { dir: "ls", cls: "clear", type: "cat", copy: "cp", move: "mv", ren: "mv", del: "rm", tasklist: "ps aux", taskkill: "kill",
-  ipconfig: "ip a", where: "which", findstr: "grep", notepad: "nano", start: "xdg-open", rmdir: "rm -r", md: "mkdir", fc: "diff" };
+  ipconfig: "ip a", where: "which", ver: "uname -a", more: "less", chdir: "cd", netstat: "ss -tulpn", findstr: "grep", notepad: "nano", start: "xdg-open", rmdir: "rm -r", md: "mkdir", fc: "diff" };
 const UNIX_TO_WIN = { ls: "dir", clear: "cls", cat: "type", cp: "copy", mv: "move", rm: "del", ps: "tasklist", kill: "taskkill", which: "where",
-  grep: "findstr", nano: "notepad", touch: "type nul >", pwd: "cd", diff: "fc", "xdg-open": "start" };
+  grep: "findstr", nano: "notepad", touch: "type nul >", pwd: "cd", diff: "fc", "xdg-open": "start", ifconfig: "ipconfig", man: "help", uname: "ver", less: "more" };
+
+
+// Commands whose usual arguments can be translated too (not only the command word). Only exact, well known forms; null otherwise.
+// `win` = the user is on Windows, so `args` is Linux style and the result is Windows style; otherwise the other way round.
+const WIN_PATH_CMDS = new Set(["dir", "type", "copy", "move", "ren", "del", "md", "rmdir", "more", "start", "fc", "notepad", "chdir"]);
+const SAFE_ARG = /^[\w .,:=@%+-]+$/; // plain words only: no quotes, no shell characters
+export function refine(word, args, win) {
+  const w = args.split(/\s+/).filter(Boolean);
+  const win2unix = (p) => p.replace(/\\/g, "/");
+  const unix2win = (p) => p.replace(/\//g, "\\");
+  if (win) {
+    if (word === "ls" && w.every((a) => /^-[laAhR1]+$/.test(a))) return w.join("").includes("a") || w.join("").includes("A") ? "dir /a" : "dir";
+    if (word === "ps" && w.every((a) => /^-?[auxef]+$/.test(a))) return "tasklist";
+    if (word === "kill" && /^\d+$/.test(w[0] ?? "") && w.length === 1) return `taskkill /PID ${w[0]}`;
+    if (word === "kill" && w[0] === "-9" && /^\d+$/.test(w[1] ?? "") && w.length === 2) return `taskkill /F /PID ${w[1]}`;
+    if (word === "rm" && /^-(rf|fr|r)$/.test(w[0] ?? "") && w.length === 2 && SAFE_ARG.test(w[1])) return `rmdir /s${w[0] === "-r" ? "" : " /q"} ${unix2win(w[1])}`;
+    if (word === "cp" && w[0] === "-r" && w.length === 3 && SAFE_ARG.test(args)) return `xcopy /e /i ${unix2win(w[1])} ${unix2win(w[2])}`;
+    if (word === "man" && w.length === 1) return `help ${w[0]}`;
+    if (word === "grep" && w.length >= 2 && w.length <= 3 && /^-[inrRv]+$/.test(w[0])) { // grep -rn text .
+      const sw = [...new Set(w[0].slice(1))].map((c) => ({ i: "/i", n: "/n", r: "/s", R: "/s", v: "/v" })[c]);
+      return `findstr ${[...new Set(sw)].join(" ")} ${w[1]} ${(w[2] ?? "").replace(/^\.$/, "*")}`.trim();
+    }
+    return null;
+  }
+  if (word === "netstat" && w.length === 1 && w[0] === "-ano") return "ss -tulpn";
+  if (word === "ipconfig" && w.length === 0) return "ip a";
+  if (word === "rmdir" && w[0] === "/s" && /^[\w .,:=@%+\/\\-]+$/.test(args)) {
+    const rest = w.slice(1).filter((a) => a.toLowerCase() !== "/q");
+    if (rest.length === 1 && !/^\//.test(rest[0])) return `rm -r${w.some((a) => a.toLowerCase() === "/q") ? "f" : ""} ${win2unix(rest[0])}`;
+  }
+  if (word === "md" && w.length === 1 && SAFE_ARG.test(w[0]) && !/^[A-Za-z]:/.test(w[0])) return `mkdir -p ${win2unix(w[0])}`;
+  if (word === "type" && /^nul\s*>\s*\S+$/i.test(args)) return `touch ${args.replace(/^nul\s*>\s*/i, "")}`;
+  return null;
+}
 
 // Damerau-Levenshtein (adjacent swaps count as one edit, so "gti" is one away from "git")
 export function distance(a, b) {
@@ -51,8 +85,13 @@ function suggestWord(cmdLine, win, known) {
   const table = win ? UNIX_TO_WIN : WIN_TO_UNIX;
   const t = table[word.toLowerCase()];
   if (t) {
-    const flags = /^\s+-/.test(rest); // flags differ between systems, so the translation may not behave the same
-    return { fixed: t + rest, kind: "translate", confidence: flags ? 0.6 : 0.95, safe: !DANGEROUS.has(word.toLowerCase()) && !DANGEROUS.has(t.split(" ")[0]) };
+    const safe = !DANGEROUS.has(word.toLowerCase()) && !DANGEROUS.has(t.split(" ")[0]);
+    const exact = refine(word.toLowerCase(), rest.trim(), win); // arguments we know how to translate as well
+    if (exact) return { fixed: exact, kind: "translate", confidence: 0.9, safe };
+    // other switches differ between systems, so the translation may not behave the same
+    // (after commands that take paths, "/home" is a folder, so only one-letter switches such as /s count there)
+    const flags = win ? /^\s+-/.test(rest) : /^\s+-/.test(rest) || (WIN_PATH_CMDS.has(word.toLowerCase()) ? /^\s+\/[A-Za-z?](\s|$|:)/ : /^\s+\/[A-Za-z?]+(\s|$|:)/).test(rest);
+    return { fixed: t + rest, kind: "translate", confidence: flags ? 0.6 : 0.95, safe };
   }
   const w = word.toLowerCase();
   if (w.length < 3) return null;
