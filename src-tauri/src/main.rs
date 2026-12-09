@@ -327,6 +327,7 @@ fn shell_command(shell: &str, dir: &Path, token: &str, scope: bool) -> Result<Co
             fs::create_dir_all(&zdir).map_err(|e| e.to_string())?;
             fs::write(zdir.join(".zshrc"), include_str!("../shell/integration.zsh"))
                 .map_err(|e| e.to_string())?;
+            fs::write(zdir.join(".zshenv"), include_str!("../shell/zshenv")).map_err(|e| e.to_string())?;
             let user = std::env::var("ZDOTDIR")
                 .or_else(|_| std::env::var("HOME"))
                 .unwrap_or_default();

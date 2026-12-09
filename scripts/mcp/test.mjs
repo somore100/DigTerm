@@ -75,3 +75,26 @@ assert.equal(lines[0].result.tools.length, 4);
 assert.equal(lines[1].error.code, -32700);
 fs.rmSync(dir, { recursive: true });
 console.log("mcp: all checks passed");
+
+// redaction corpus: every one of these must be hidden
+{
+  const { redact } = await import("./digterm-mcp.mjs");
+  const secrets = [
+    ["ghp_" + "a".repeat(30), "GitHub token"],
+    ["AKIA" + "ABCDEFGHIJKLMNOP", "AWS key id"],
+    ["sk-" + "b".repeat(30), "API key"],
+    ["eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop", "JWT"],
+    ["https://bob:hunter2pass@example.test/x", "URL credentials"],
+    ["Authorization: Basic dXNlcjpwYXNzd29yZA==", "Basic auth"],
+    ['{"password": "hunter2pass"}', "JSON password"],
+    ["API_KEY=zzz999secretvalue", "env style key"],
+    ["token: abcdef123456", "token line"],
+  ];
+  for (const [text, name] of secrets) {
+    const out = redact(`line before\n${text}\nline after`);
+    const leaked = ["hunter2pass", "ghp_" + "a".repeat(30), "AKIAABCDEFGHIJKLMNOP", "dXNlcjpwYXNzd29yZA", "zzz999secretvalue", "abcdef123456", "eyJzdWIiOiIxMjM0NTY3ODkwIn0"].some((x) => out.includes(x));
+    assert.ok(!leaked, `redaction: ${name} must be hidden, got: ${out}`);
+  }
+  assert.match(redact("nothing secret here, build ok"), /nothing secret here/, "ordinary text is kept");
+  console.log("mcp: redaction corpus passed");
+}

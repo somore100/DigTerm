@@ -10,9 +10,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
+import { maskText } from "../../src/mask.js"; // the same secret patterns as the app's "Mask on copy"
 import { pathToFileURL } from "node:url";
 
-export const VERSION = "0.4.0";
+export const VERSION = "0.5.0";
 const MAX_LINES = 2000; // lines per read_output call
 const MAX_CHARS = 60000; // characters returned per call
 const MAX_RANGE = 16 << 20; // bytes of one command's output looked at per call
@@ -63,11 +64,13 @@ export function stripAnsi(buf) {
 /** Best-effort hiding of things that look like secrets. It cannot catch everything. */
 export function redact(text) {
   if (process.env.DIGTERM_MCP_REDACT === "0") return text;
-  return text
+  const first = text
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, "[hidden private key]")
-    .replace(/\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})\b/g, "[hidden key]")
-    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/gi, "Bearer [hidden]")
-    .replace(/((?:password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_]*\s*[=:]\s*)("[^"]*"|'[^']*'|\S+)/gi, "$1[hidden]");
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/gi, "Bearer [hidden]");
+  // the shared patterns (tokens, keys, JWTs, user:password@host, Basic auth, password=... and "password": "...");
+  // very long lines are cut first, because the patterns are slower on them
+  const lines = first.split("\n").map((l) => (l.length > 20000 ? `${l.slice(0, 20000)} …[line cut]` : l));
+  return maskText(lines.join("\n"), { on: true, secrets: true, ips: false, emails: false, users: false, macs: false });
 }
 
 let gzCache = null; // the last unpacked file: { file, mtime, buf }

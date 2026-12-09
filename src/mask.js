@@ -40,7 +40,7 @@ export function maskText(text, o = MASK_DEFAULTS) {
   if (o.secrets) {
     t = t.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, "<private key>");
     t = t.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)([^\s:@\/]+):([^\s@\/]+)@/gi, "$1<user>:<secret>@"); // user:password@host
-    t = t.replace(new RegExp(String.raw`\b(${ID}${SECRET_KEY}${ID})(\s*[:=]\s*)(?!(?:Bearer|Basic)\b)("[^"]*"|'[^']*'|[^\s,;&]+)`, "gi"), "$1$2<secret>");
+    t = t.replace(new RegExp(String.raw`\b(${ID}${SECRET_KEY}${ID})(["']?\s*[:=]\s*)(?!(?:Bearer|Basic)\b)("[^"]*"|'[^']*'|[^\s,;&]+)`, "gi"), "$1$2<secret>");
     t = t.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]{8,}/gi, "$1 <secret>");
     t = t.replace(/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, "<secret>");
     t = t.replace(/\bAKIA[0-9A-Z]{16}\b|\bxox[baprs]-[A-Za-z0-9-]{10,}\b|\bsk-[A-Za-z0-9_-]{20,}\b/g, "<secret>");

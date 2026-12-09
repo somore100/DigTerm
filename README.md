@@ -28,7 +28,7 @@ digterm build.log
 some-command 2>&1 | digterm -
 ```
 
-> **Status:** early development (0.4). Linux is the primary platform. Windows and macOS builds are
+> **Status:** early development (0.5). Linux is the primary platform. Windows and macOS builds are
 > produced by CI but are not finished yet (see [Platform support](#platform-support)). Not yet code-signed.
 > What is stable, experimental and planned is listed under [Project status](#project-status).
 
@@ -235,12 +235,17 @@ On Debian or Ubuntu use the equivalent `-dev` packages from the
 
 Roughly in the order I plan to do them. Nothing here is promised, and the order may change.
 
+**Done in 0.5**
+- Isolated windows (`digterm --isolated`) and temporary tabs that save nothing; add to queue (Ctrl+Shift+E, *+ Queue*, *+Q* on a pane);
+  background tasks (commands over 10 s) with memory use, Stop and Force kill (Linux); a notice with the last output when a shell ends
+  unexpectedly, marked in History; a crash log (About, then Show last errors); the viewer's line index is built in pieces and each viewer has its own;
+  foldable minute groups; About with component versions; Ctrl+click on a package name types its install command (never runs it);
+  listing the contents of archives; the `folder` command and folder mode; Run for scripts and selected text (explicit clicks only);
+  colour buttons that only type their text; menu sections; Select all and Clear cache in History; argument translation between
+  Linux and Windows commands; stronger secret hiding in the MCP server; docs and feature pages.
+
 **Done in 0.4**
-- Foldable minute groups and a fold-again mark in the viewer; History: compact grouping, Hide empty, Select all, counters, automatic
-  removal of sessions that never ran a command, Clear cache; About with component versions; Ctrl+click on a package name types its
-  install command (never runs it); listing the contents of archives; the `folder` command and folder mode; Run for scripts and
-  selected text (explicit clicks only); background tasks (commands over 10 s) with memory use, Stop and Force kill (Linux); add to
-  queue (Ctrl+Shift+E); temporary tabs and isolated windows; menu sections; crash log (About, then Show last errors) and a notice with the last output when a shell ends unexpectedly.
+- History: compact grouping, Hide empty, counters, and automatic removal of sessions that never ran a command; Windows, macOS and Linux installers from CI.
 
 **Done in 0.3**
 - Edit small text files; Hide (blackout) selected text; always on top and copy/paste key style; Linux / Windows command

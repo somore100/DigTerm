@@ -1,0 +1,8 @@
+# Digterm: zsh reads $ZDOTDIR/.zshenv first, and ZDOTDIR points here, so run the user's own .zshenv from its real place.
+if [[ -f "$DT_USER_ZDOTDIR/.zshenv" ]]; then
+  __dt_zd=$ZDOTDIR
+  ZDOTDIR=$DT_USER_ZDOTDIR
+  source "$DT_USER_ZDOTDIR/.zshenv"
+  ZDOTDIR=$__dt_zd
+  unset __dt_zd
+fi
