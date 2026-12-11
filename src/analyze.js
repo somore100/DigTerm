@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import { maskCopy, loadMask, saveMask, MASK_KINDS } from "./mask.js";
-import { copiedToast } from "./toast.js";
+import { maskCopy, loadMask, saveMask, MASK_KINDS, copyLater } from "./mask.js";
+import { copiedToast, toast } from "./toast.js";
 import { showContextMenu } from "./ctxmenu.js";
 import { renderMarkdown } from "./markdown.js";
 import { runCommand, runnableSelection } from "./runfile.js";
@@ -591,7 +591,10 @@ export async function openAnalyze(block) {
   }
 
   async function copyText(button, getText) {
-    await navigator.clipboard.writeText(maskCopy((await getText()).replace(/\uE000/g, "█")));
+    try {
+      const done = await copyLater(Promise.resolve().then(getText).then((t) => t.replace(/\uE000/g, "█")));
+      if (!done) return toast("Nothing to copy");
+    } catch (e) { return toast(`Copy failed: ${e?.message || e}`, 5000); }
     copiedToast();
     const old = button.textContent;
     button.textContent = loadMask().on ? "Copied (masked)" : "Copied";

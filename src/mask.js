@@ -59,6 +59,25 @@ export function maskText(text, o = MASK_DEFAULTS) {
   return t;
 }
 
+// Copies text that is still being fetched. The clipboard is asked right away, inside the click, with a promise of the text:
+// WebKit (the Linux and macOS web view) can refuse a write that starts after an await, and the click no longer counts by
+// then, so a large output that took a moment to read was reported as copied but never reached the clipboard.
+// Falls back to writeText where ClipboardItem is missing. Resolves to the text that was copied (masked if masking is on).
+export async function copyLater(textPromise) {
+  const p = Promise.resolve(textPromise).then((t) => maskCopy(String(t ?? "")));
+  if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ "text/plain": p.then((t) => new Blob([t], { type: "text/plain" })) })]);
+      return p;
+    } catch {
+      // fall through: some web views have ClipboardItem but refuse promises in it
+    }
+  }
+  const t = await p;
+  await navigator.clipboard.writeText(t);
+  return t;
+}
+
 // Used by every Copy button: masks only when the user has turned masking on.
 export function maskCopy(text) {
   const m = loadMask();

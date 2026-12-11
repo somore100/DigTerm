@@ -10,7 +10,7 @@ import { installCandidates, ARCHIVE } from "./install.js";
 import { runCommand, runnableSelection } from "./runfile.js";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openAnalyze, finishFollow } from "./analyze.js";
-import { maskCopy, loadMask, saveMask } from "./mask.js";
+import { maskCopy, loadMask, saveMask, copyLater } from "./mask.js";
 import { loadLaunchers, saveLaunchers, normalize, PALETTE, WHERE } from "./launchers.js";
 import { loadTriggers, saveTriggers, normalizeTrigger, Watcher } from "./triggers.js";
 import { PRESETS, platformOf, presetCommands, presetAsButton } from "./presets.js";
@@ -859,15 +859,14 @@ class Pane {
     const copy = document.createElement("button");
     copy.textContent = "Copy";
     const doCopy = async (mode) => {
-      let start = mode === "command" ? b.cmd_start : b.start;
-      let end = b.end;
-      if (!prefs.splitByEntry) { // split off: copy the whole run, not just this command
-        start = 0;
-        end = await invoke("session_len", { id: b.session });
-      }
-      let text;
-      try { text = await invoke("read_block", { session: b.session, start, end }); } catch (e) { return toast(String(e), 5000); } // for example: too large to copy in one piece
-      await navigator.clipboard.writeText(maskCopy(text.trimEnd()));
+      const start = mode === "command" ? b.cmd_start : b.start;
+      // split off: copy the whole run, not just this command. The clipboard is asked before anything is awaited (copyLater).
+      const range = prefs.splitByEntry ? Promise.resolve([start, b.end]) : invoke("session_len", { id: b.session }).then((n) => [0, n]);
+      const text = range.then(([s, e]) => invoke("read_block", { session: b.session, start: s, end: e })).then((t) => t.trimEnd());
+      try {
+        const done = await copyLater(text);
+        if (!done) return toast("Nothing to copy: this command printed no output");
+      } catch (e) { return toast(`Copy failed: ${e?.message || e}`, 5000); } // for example: too large to copy in one piece
       copiedToast();
       copy.textContent = "Copied";
       setTimeout(() => (copy.textContent = "Copy"), 1200);
@@ -2189,7 +2188,7 @@ function showHistory() {
           }
           out += "\n";
         }
-        await navigator.clipboard.writeText(maskCopy(out.trimEnd()));
+        await copyLater(out.trimEnd());
         copiedToast();
       } catch (e) { count.textContent = String(e); }
     };
