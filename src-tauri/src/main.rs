@@ -111,6 +111,8 @@ struct Block {
     exit: Option<i32>,
     /// Wall-clock time between the output starting and the command finishing.
     ms: u64,
+    /// The command line as the shell reported it (marker `133;E`); None: read it from the echo (`cmd_start..start`).
+    command: Option<String>,
 }
 
 /// A command whose output has started but that has not finished yet (shown as "running" in the Commands list).
@@ -120,6 +122,7 @@ struct BlockStart {
     id: u32,
     cmd_start: u64,
     start: u64,
+    command: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -136,7 +139,7 @@ struct Scanner {
     st: St,
     esc_pos: u64,
     osc: Vec<u8>,
-    cur: Option<(u32, u64, u64, u64)>, // id, output start, lines, command start
+    cur: Option<(u32, u64, u64, u64, Option<String>)>, // id, output start, lines, command start, command text
     b_pos: Option<u64>,
     /// A prompt (marker A) was printed since the current command started: a new C then really is a new command.
     prompt_seen: bool,
@@ -147,6 +150,8 @@ struct Scanner {
     /// markers without it are ignored. Without this, any program output (cat, curl, an ssh banner) could print fake
     /// markers and pass itself off as a finished command. `None` accepts every marker (saved history, tests).
     token: Option<String>,
+    /// Command text from the latest `133;E` marker, used by the next C.
+    pending_cmd: Option<String>,
 }
 
 /// A random secret for one shell session (24 hex characters).
@@ -171,7 +176,7 @@ fn new_token() -> String {
 
 impl Scanner {
     fn new() -> Self {
-        Scanner { st: St::Normal, esc_pos: 0, osc: Vec::new(), cur: None, b_pos: None, prompt_seen: false, t0: None, next_id: 1, started: None, token: None }
+        Scanner { st: St::Normal, esc_pos: 0, osc: Vec::new(), cur: None, b_pos: None, prompt_seen: false, t0: None, next_id: 1, started: None, token: None, pending_cmd: None }
     }
 
     fn with_token(token: String) -> Self {
@@ -182,8 +187,8 @@ impl Scanner {
     fn marker_ok(&self, rest: &[u8]) -> bool {
         let Some(t) = &self.token else { return true };
         let fields: Vec<&[u8]> = rest.split(|&b| b == b';').collect();
-        // A;TOKEN  B;TOKEN  C;TOKEN  D;EXIT;TOKEN
-        let got = if rest.first() == Some(&b'D') { fields.get(2) } else { fields.get(1) };
+        // A;TOKEN  B;TOKEN  C;TOKEN  D;EXIT;TOKEN  E;COMMAND;TOKEN
+        let got = if matches!(rest.first(), Some(b'D') | Some(b'E')) { fields.get(2) } else { fields.get(1) };
         got.map_or(false, |g| *g == t.as_bytes())
     }
 
@@ -218,7 +223,7 @@ impl Scanner {
                     }
                     0x1b => self.st = St::OscEsc,
                     _ => {
-                        if self.osc.len() < 64 {
+                        if self.osc.len() < OSC_MAX {
                             self.osc.push(b);
                         }
                     }
@@ -252,23 +257,32 @@ impl Scanner {
             return;
         }
         match rest.first() {
-            Some(b'A') => self.prompt_seen = true,
+            Some(b'A') => {
+                self.prompt_seen = true;
+                self.pending_cmd = None;
+            }
+            Some(b'E') => self.pending_cmd = rest.get(2..).map(|r| decode_cmd(r.split(|&b| b == b';').next().unwrap_or(&[]))).filter(|c| !c.is_empty()),
             Some(b'B') => self.b_pos = Some(end_pos),
             Some(b'C') => {
                 // Several commands pasted at once: bash prints a C for each one but only one D at the end (no prompt in between).
                 // They stay one block, with the whole pasted text as its command.
                 if self.cur.is_some() && !self.prompt_seen {
+                    // the reported text would be only the first of them: the echo of the whole paste is used instead
+                    if let Some(c) = self.cur.as_mut() {
+                        c.4 = None;
+                    }
+                    self.pending_cmd = None;
                     return;
                 }
                 self.prompt_seen = false;
                 let cmd_start = self.b_pos.take().unwrap_or(end_pos);
-                self.cur = Some((self.next_id, end_pos, 0, cmd_start));
+                self.cur = Some((self.next_id, end_pos, 0, cmd_start, self.pending_cmd.take()));
                 self.started = Some((self.next_id, cmd_start, end_pos));
                 self.t0 = Some(Instant::now());
                 self.next_id += 1;
             }
             Some(b'D') => {
-                if let Some((id, start, lines, cmd_start)) = self.cur.take() {
+                if let Some((id, start, lines, cmd_start, command)) = self.cur.take() {
                     // `D;EXIT` or `D;EXIT;TOKEN`
                     let exit = rest
                         .get(2..)
@@ -276,12 +290,35 @@ impl Scanner {
                         .and_then(|r| std::str::from_utf8(r).ok())
                         .and_then(|s| s.parse().ok());
                     let ms = self.t0.take().map_or(0, |t| t.elapsed().as_millis() as u64);
-                    emit(Block { session: 0, id, cmd_start, start, end: self.esc_pos, lines, exit, ms });
+                    emit(Block { session: 0, id, cmd_start, start, end: self.esc_pos, lines, exit, ms, command });
                 }
             }
             _ => {}
         }
     }
+}
+
+/// Longest OSC body the scanner keeps: room for `133;E;` with an escaped command of 2000 characters and the token.
+const OSC_MAX: usize = 8192;
+
+/// Undoes the shell scripts' escaping of a command (`%25` `%3B` `%0A` `%1B` `%07`, any `%XX` really); at most 2000 characters.
+fn decode_cmd(r: &[u8]) -> String {
+    let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
+    let mut out = Vec::with_capacity(r.len());
+    let mut i = 0;
+    while i < r.len() {
+        if r[i] == b'%' && i + 2 < r.len() {
+            if let (Some(h), Some(l)) = (hex(r[i + 1]), hex(r[i + 2])) {
+                out.push(h * 16 + l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(r[i]);
+        i += 1;
+    }
+    let s = String::from_utf8_lossy(&out);
+    s.chars().filter(|c| *c == '\n' || !c.is_control()).take(2000).collect::<String>().trim().to_string()
 }
 
 /// True when `systemd-run --user --scope` works here (checked once).
@@ -453,7 +490,8 @@ fn pty_spawn(
                     // reported after any finished block of this chunk, so a command that started and ended inside
                     // one chunk reaches the window as "finished" first and its late "started" note is ignored there
                     if let Some((bid, cmd_start, start)) = scanner.take_started() {
-                        let _ = app.emit("pty-block-start", BlockStart { session: id, id: bid, cmd_start, start });
+                        let command = scanner.cur.as_ref().filter(|c| c.0 == bid).and_then(|c| c.4.clone());
+                        let _ = app.emit("pty-block-start", BlockStart { session: id, id: bid, cmd_start, start, command });
                     }
                     offset += n as u64;
                     if on_data.send(InvokeResponseBody::Raw(chunk.to_vec())).is_err() {
@@ -471,7 +509,9 @@ fn pty_spawn(
         let code = child.wait().map(|st| st.exit_code() as i64).unwrap_or(-1);
         // the shell ended in the middle of a command, unless that command was `exit` / `logout` typed on purpose
         let busy = match scanner.cur {
-            Some((_, start, _, cmd_start)) => !is_deliberate_exit(&read_range(&path_for_end, cmd_start, start)),
+            Some((_, start, _, cmd_start, ref cmd)) => {
+                !is_deliberate_exit(&cmd.clone().unwrap_or_else(|| read_range(&path_for_end, cmd_start, start)))
+            }
             None => false,
         };
         let text = strip_ansi(&tail);
@@ -1534,6 +1574,10 @@ async fn scan_run(app: AppHandle, name: String) -> Result<Vec<(Block, String)>, 
     }
     let mut out = Vec::with_capacity(blocks.len());
     for b in blocks {
+        if let Some(c) = b.command.clone() {
+            out.push((b, c));
+            continue;
+        }
         let len = b.start.saturating_sub(b.cmd_start).min(2000) as usize;
         let mut cmd = vec![0u8; len];
         f.seek(SeekFrom::Start(b.cmd_start)).map_err(|e| e.to_string())?;
@@ -2642,6 +2686,41 @@ mod tests {
         let real = cat(&[b"\x1b]133;B;tok123\x07", b"ls\r\n", b"\x1b]133;C;tok123\x07", b"x\n", b"\x1b]133;D;3;tok123\x07"]);
         sc.feed(&real, forged.len() as u64, &mut |b| got.push(b.exit));
         assert_eq!(got, vec![Some(3)], "markers with the right token work and the exit code is read");
+    }
+
+    #[test]
+    fn scanner_takes_command_text_from_the_shell() {
+        let mut sc = Scanner::with_token("tok".into());
+        let data = cat(&[
+            b"\x1b]133;A;tok\x07$ \x1b]133;B;tok\x07", b"ech\x08\x08\x08echo a\r\n",
+            b"\x1b]133;E;echo a%3B b%25 %0Anext;tok\x07\x1b]133;C;tok\x07", b"a\n", b"\x1b]133;D;0;tok\x07",
+            // no E (history skipped it): no text, the echo is read instead
+            b"\x1b]133;A;tok\x07$ \x1b]133;B;tok\x07 ls\r\n\x1b]133;C;tok\x07x\n\x1b]133;D;0;tok\x07",
+            // a forged E (wrong token) is ignored
+            b"\x1b]133;A;tok\x07$ \x1b]133;B;tok\x07ls\r\n\x1b]133;E;rm -rf;bad\x07\x1b]133;C;tok\x07\x1b]133;D;0;tok\x07",
+        ]);
+        let mut got: Vec<Option<String>> = Vec::new();
+        sc.feed(&data, 0, &mut |b| got.push(b.command));
+        assert_eq!(got, vec![Some("echo a; b% \nnext".to_string()), None, None]);
+    }
+
+    #[test]
+    fn scanner_drops_reported_text_for_pasted_commands() {
+        let mut sc = Scanner::with_token("t".into());
+        let data = cat(&[
+            b"\x1b]133;A;t\x07\x1b]133;B;t\x07a\nb\n", b"\x1b]133;E;a;t\x07\x1b]133;C;t\x07",
+            b"\x1b]133;E;b;t\x07\x1b]133;C;t\x07", b"\x1b]133;D;0;t\x07",
+        ]);
+        let mut got: Vec<Option<String>> = Vec::new();
+        sc.feed(&data, 0, &mut |b| got.push(b.command));
+        assert_eq!(got, vec![None], "one block, text from the echo of the whole paste");
+    }
+
+    #[test]
+    fn decode_cmd_handles_bad_escapes() {
+        assert_eq!(decode_cmd(b"50%"), "50%");
+        assert_eq!(decode_cmd(b"%zz%4"), "%zz%4");
+        assert_eq!(decode_cmd(b"a%1Bb%07c"), "abc");
     }
 
     #[test]

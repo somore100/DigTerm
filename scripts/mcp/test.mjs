@@ -98,3 +98,17 @@ console.log("mcp: all checks passed");
   assert.match(redact("nothing secret here, build ok"), /nothing secret here/, "ordinary text is kept");
   console.log("mcp: redaction corpus passed");
 }
+
+// command text reported by the shell (133;E) wins over the echo; forged or missing E falls back to the echo
+{
+  const { scanFile, decodeCmd } = await import("./digterm-mcp.mjs");
+  const fsm = await import("node:fs"); const osm = await import("node:os"); const pm = await import("node:path");
+  const f = pm.join(fsm.mkdtempSync(pm.join(osm.tmpdir(), "dt-e-")), "run-1.raw");
+  fsm.writeFileSync(f, "\x1b]133;A\x07$ \x1b]133;B\x07ech\b\b\becho a\r\n\x1b]133;E;echo a%3B b\x07\x1b]133;C\x07a\n\x1b]133;D;0\x07"
+    + "\x1b]133;A\x07$ \x1b]133;B\x07ls -l\r\n\x1b]133;C\x07x\n\x1b]133;D;0\x07");
+  const bs = scanFile(f);
+  assert.deepEqual(bs.map((b) => b.command), ["echo a; b", "ls -l"]);
+  assert.equal(decodeCmd(Buffer.from("50%")), "50%");
+  assert.equal(decodeCmd(Buffer.from("a%1Bb%0Ac")), "ab\nc");
+  console.log("mcp: reported command text passed");
+}

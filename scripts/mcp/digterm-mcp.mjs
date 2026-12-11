@@ -88,13 +88,28 @@ function openSrc(file) {
   return { read: (b, bo, len, pos) => fs.readSync(fd, b, bo, len, pos), close: () => fs.closeSync(fd) };
 }
 
+/** Undoes the shell scripts' %XX escaping of a command (same as decode_cmd in main.rs). */
+export function decodeCmd(bytes) {
+  const out = [];
+  const hex = (x) => /^[0-9a-fA-F]$/.test(String.fromCharCode(x ?? 0));
+  for (let i = 0; i < bytes.length; i++) {
+    if (bytes[i] === 0x25 && hex(bytes[i + 1]) && hex(bytes[i + 2])) {
+      out.push(parseInt(String.fromCharCode(bytes[i + 1], bytes[i + 2]), 16));
+      i += 2;
+    } else out.push(bytes[i]);
+  }
+  // control characters other than newline are dropped, as in main.rs
+  // eslint-disable-next-line no-control-regex
+  return [...Buffer.from(out).toString("utf8").replace(/[\x00-\x09\x0b-\x1f\x7f]/g, "")].slice(0, 2000).join("").trim();
+}
+
 /** Finds each finished command in a saved file: same OSC 133 rules as the app (B = command text, C = output, D = done). */
 export function scanFile(file) {
   const src = openSrc(file);
   const blocks = [];
   try {
     const buf = Buffer.alloc(1 << 20);
-    let st = 0, escPos = 0, osc = [], bPos = null, cur = null, promptSeen = false, nextId = 1, offset = 0;
+    let st = 0, escPos = 0, osc = [], bPos = null, cur = null, pending = null, promptSeen = false, nextId = 1, offset = 0;
     for (;;) {
       const n = src.read(buf, 0, buf.length, offset);
       if (n === 0) break;
@@ -105,7 +120,7 @@ export function scanFile(file) {
         else if (st === 2) {
           if (b === 0x07) { finish(pos + 1); st = 0; }
           else if (b === 0x1b) st = 3;
-          else if (osc.length < 64) osc.push(b);
+          else if (osc.length < 8192) osc.push(b);
         } else if (b === 0x5c) { finish(pos + 1); st = 0; }
         else if (b === 0x5d) { escPos = pos - 1; osc = []; st = 2; } // an OSC that never ended: a new one starts
         else if (b === 0x1b) escPos = pos;
@@ -117,12 +132,13 @@ export function scanFile(file) {
       const s = Buffer.from(osc).toString("latin1");
       if (!s.startsWith("133;")) return;
       const rest = s.slice(4);
-      if (rest[0] === "A") promptSeen = true;
+      if (rest[0] === "A") { promptSeen = true; pending = null; }
       else if (rest[0] === "B") bPos = endPos;
+      else if (rest[0] === "E") pending = decodeCmd(Buffer.from(rest.slice(2).split(";")[0], "latin1")) || null; // command text from the shell
       else if (rest[0] === "C") {
-        if (cur && !promptSeen) return; // several commands pasted at once: one block (same rule as the app)
+        if (cur && !promptSeen) { cur.text = null; pending = null; return; } // several commands pasted at once: one block, echo text
         promptSeen = false;
-        cur = { id: nextId++, cmdStart: bPos ?? endPos, start: endPos }; bPos = null;
+        cur = { id: nextId++, cmdStart: bPos ?? endPos, start: endPos, text: pending }; bPos = null; pending = null;
       }
       else if (rest[0] === "D" && cur) {
         const exit = parseInt(rest.slice(2).split(";")[0], 10);
@@ -131,6 +147,8 @@ export function scanFile(file) {
       }
     }
     for (const b of blocks) {
+      if (b.text != null) { b.command = b.text; delete b.text; continue; }
+      delete b.text;
       const len = Math.max(0, Math.min(b.start - b.cmdStart, 2000));
       const cb = Buffer.alloc(len);
       src.read(cb, 0, len, b.cmdStart);

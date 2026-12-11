@@ -6,7 +6,16 @@ ZDOTDIR="$DT_USER_ZDOTDIR"
 [ -f "$ZDOTDIR/.zshrc" ] && source "$ZDOTDIR/.zshrc"
 autoload -Uz add-zsh-hook
 __dt_started=
-__dt_preexec() { printf '\e]133;C;%s\a' "$__dt_tok" }
+# $1 is the command line as zsh read it (empty when history skipped it); sent as 133;E (escaped) so Digterm does not have to
+# read it back from the screen. Without it Digterm reads the echo.
+__dt_preexec() {
+  local c=${1[1,2000]}
+  if [[ -n $c ]]; then
+    c=${c//\%/%25}; c=${c//;/%3B}; c=${c//$'\n'/%0A}; c=${c//$'\e'/%1B}; c=${c//$'\a'/%07}
+    printf '\e]133;E;%s;%s\a' "$c" "$__dt_tok"
+  fi
+  printf '\e]133;C;%s\a' "$__dt_tok"
+}
 __dt_precmd() {
   local ec=$?
   [[ -n $__dt_started ]] && printf '\e]133;D;%s;%s\a' "$ec" "$__dt_tok"

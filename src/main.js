@@ -238,6 +238,13 @@ function runInTerminal({ path, exec, text }) {
 }
 document.addEventListener("digterm-run", (e) => runInTerminal(e.detail));
 
+// A command's text: what the shell reported (133;E), else the echo between the prompt and the output.
+function commandText(b) {
+  const one = (t) => t.split("\n").map((l) => l.trim()).filter(Boolean).join(" ");
+  if (b.command) return Promise.resolve(one(b.command));
+  return invoke("read_block", { session: b.session, start: b.cmd_start, end: b.start }).then(one);
+}
+
 class Pane {
   constructor(tab, cwd, font) {
     this.tab = tab;
@@ -631,8 +638,8 @@ class Pane {
     head.className = "block-head";
     const numEl = Object.assign(document.createElement("span"), { className: "cmd-num", textContent: `${this.blocks.length + 1}.` });
     const cmdText = Object.assign(document.createElement("span"), { className: "cmd-text" });
-    invoke("read_block", { session: b.session, start: b.cmd_start, end: b.start })
-      .then((t) => { cmdText.textContent = cmdText.title = t.split("\n").map((l) => l.trim()).filter(Boolean).join(" "); })
+    commandText(b)
+      .then((t) => { cmdText.textContent = cmdText.title = t; })
       .catch(() => {});
     head.append(numEl, cmdText);
     const label = Object.assign(document.createElement("span"), { className: "running-label" });
@@ -819,9 +826,8 @@ class Pane {
     label.title = `Started ${when.toLocaleString()}`;
     const cmdText = document.createElement("span");
     cmdText.className = "cmd-text";
-    invoke("read_block", { session: b.session, start: b.cmd_start, end: b.start })
-      .then((t) => {
-        const c = t.split("\n").map((l) => l.trim()).filter(Boolean).join(" ");
+    commandText(b)
+      .then((c) => {
         cmdText.textContent = c;
         cmdText.title = c;
         this.noteCommand(c, b);
