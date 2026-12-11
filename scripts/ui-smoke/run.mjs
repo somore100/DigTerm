@@ -66,10 +66,17 @@ check(!menu.hidden && menu.children.length > 5, "menu opens with entries");
 const count = menu.querySelectorAll("button").length;
 for (let i = 0; i < count; i++) {
   document.getElementById("menu-btn").click();
-  menu.querySelectorAll("button")[i]?.click();
+  const entry = menu.querySelectorAll("button")[i];
+  if (!/Simple mode/.test(entry?.textContent)) entry?.click(); // Simple mode shortens the menu and would shift the rest (checked at the end)
   await wait(20);
   if (!document.getElementById("dialog-host").hidden) press({ key: "Escape", code: "Escape" });
 }
+// that loop also ticked Simple mode (a menu toggle): turn it off so the later checks see the full menu
+if (document.body.classList.contains("simple")) {
+  if (menu.hidden) document.getElementById("menu-btn").click();
+  [...menu.querySelectorAll("button")].find((b) => /Simple mode/.test(b.textContent))?.click();
+}
+check(!document.body.classList.contains("simple"), "Simple mode is off again after clicking every menu entry");
 
 // feedback window: required fields, system information only when ticked, relay POST (fetch is stubbed: nothing is sent)
 {
@@ -939,6 +946,23 @@ check(document.querySelectorAll(".tab-btn").length >= 2, "new tab shortcut opens
   check(dlg, "the compare view opens");
   check(dlg?.querySelectorAll(".cmp-cell.diff").length === 4, "only real differences are marked (times ignored)");
   press({ key: "Escape", code: "Escape" });
+}
+
+// Simple mode: the menu item turns it on (body.simple, shorter menu) and off again
+{
+  const openMenu = () => { document.getElementById("menu-btn").click(); return [...document.querySelectorAll("#menu button")]; };
+  let items = openMenu();
+  const toggle = items.find((b) => b.textContent.includes("Simple mode"));
+  check(toggle, "the menu has a Simple mode item");
+  check(items.some((b) => b.textContent.includes("Run and automate")), "the full menu has Run and automate");
+  toggle?.click();
+  check(document.body.classList.contains("simple"), "Simple mode marks the body");
+  if (!document.getElementById("menu").hidden) document.getElementById("menu-btn").click();
+  items = openMenu();
+  check(!items.some((b) => b.textContent.includes("Run and automate") || b.textContent.includes("Add to queue")), "Simple mode hides automation and queue in the menu");
+  items.find((b) => b.textContent.includes("Simple mode"))?.click();
+  check(!document.body.classList.contains("simple"), "Simple mode turns off again");
+  if (!document.getElementById("menu").hidden) document.getElementById("menu-btn").click();
 }
 
 if (problems.length) {

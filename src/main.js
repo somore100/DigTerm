@@ -60,6 +60,7 @@ const PREF_DEFAULTS = {
   autoFix: "off", // off | passive (offer a fix after "command not found") | prefill (type it, you press Enter) | aggressive (run it when sure and harmless)
   autoFixLevel: "medium", // high | medium | low: how sure a suggestion must be
   alwaysOnTop: false, // keep the window above other windows
+  simpleMode: false, // hide the extras (colour buttons, queue buttons, multi-select, automation menu items); shortcuts keep working
   copyStyle: "terminal", // terminal: Ctrl+Shift+C/V only (Ctrl+C interrupts) | windows: Ctrl+C copies when text is selected, Ctrl+V pastes
   newestBottom: false, // Commands list: newest on top (true = first command on top, newest at the bottom, list follows the bottom)
   cleanAge: 0, // autoclean by time: delete closed output older than this many cleanUnit; 0 = never
@@ -1340,6 +1341,13 @@ function setDefaultFont(px) {
   refreshZoomLabels();
 }
 
+// Simple mode only hides things (CSS on body.simple and a shorter menu); every feature stays reachable by its shortcut.
+function setSimpleMode(on) {
+  prefs.simpleMode = on;
+  savePrefs();
+  document.body.classList.toggle("simple", on);
+}
+
 function setAlwaysOnTop(on) {
   prefs.alwaysOnTop = on;
   savePrefs();
@@ -1607,6 +1615,10 @@ function showPreferences() {
     const cleanRow = document.createElement("span");
     cleanRow.append(clean, " ", usage);
 
+    const simple = document.createElement("input");
+    simple.type = "checkbox"; simple.checked = prefs.simpleMode;
+    simple.onchange = () => setSimpleMode(simple.checked);
+
     const onTop = document.createElement("input");
     onTop.type = "checkbox"; onTop.checked = prefs.alwaysOnTop;
     onTop.onchange = () => setAlwaysOnTop(onTop.checked);
@@ -1623,7 +1635,9 @@ function showPreferences() {
     fixLevel.onchange = () => { prefs.autoFixLevel = fixLevel.value; savePrefs(); };
 
     body.append(
-      heading("Appearance"), opt("Theme", theme), opt("Font size", font), opt("Always on top (keep the window above other windows)", onTop),
+      heading("Appearance"), opt("Theme", theme), opt("Font size", font),
+      opt("Simple mode (hide colour buttons, queue buttons, multi-select and automation; shortcuts still work)", simple),
+      opt("Always on top (keep the window above other windows)", onTop),
       opt("Smaller text when a tab has more terminals", auto),
       heading("Tabs"), opt("Tab title", titleStyle),
       heading("Startup"), opt("Restore directories on start", restore),
@@ -2326,7 +2340,7 @@ function renderMenu() {
   item("Show open tabs", "overview", () => toggleOverview(true));
   item("Find in terminal", "find", () => activePane?.toggleFind(true));
   item(prefs.commandsHidden ? "Show command list" : "Hide command list", "commands", () => setCommandsHidden(!prefs.commandsHidden));
-  item("Add to queue…", "queueAdd", showQueueDialog);
+  if (!prefs.simpleMode) item("Add to queue…", "queueAdd", showQueueDialog);
   sep();
   group("More tabs and windows", () => {
     item("New temporary tab (nothing saved)", null, () => newTab(activePane?.cwd, undefined, true));
@@ -2337,7 +2351,7 @@ function renderMenu() {
     item("Analyze pasted text…", "analyzeText", showPasteDialog);
     item("History of earlier sessions…", null, showHistory);
   });
-  group("Run and automate", () => {
+  if (!prefs.simpleMode) group("Run and automate", () => {
     item("Run commands one by one…", null, showBatchDialog);
     item((prefs.buttonsShown ? "✓ " : "") + "Colour buttons panel", null, () => setButtonsShown(!prefs.buttonsShown));
     item("Presets (read-only checks)…", null, showPresets);
@@ -2346,6 +2360,7 @@ function renderMenu() {
   group("Window", () => {
     item("Fullscreen", "fullscreen", toggleFullscreen);
     item((prefs.alwaysOnTop ? "✓ " : "") + "Always on top", null, () => setAlwaysOnTop(!prefs.alwaysOnTop));
+    item((prefs.simpleMode ? "✓ " : "") + "Simple mode (fewer buttons)", null, () => setSimpleMode(!prefs.simpleMode));
   });
   group("Help", () => {
     item("Linux / Windows commands…", null, showCommandDictionary);
@@ -2438,6 +2453,7 @@ await listen("pty-exit", (e) => {
 // ---------------------------------------------------------------- start
 
 applyCommandOrder();
+document.body.classList.toggle("simple", !!prefs.simpleMode);
 if (prefs.alwaysOnTop) getCurrentWindow().setAlwaysOnTop(true).catch(() => {});
 renderLaunchers();
 invoke("clear_unpacked").catch(() => {});

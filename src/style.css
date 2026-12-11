@@ -340,3 +340,12 @@ table.dict td:not(:first-child):hover { background: var(--hover); }
 .ended-bar pre { margin: 6px 0; max-height: 120px; overflow: auto; font-size: 11px; white-space: pre-wrap; opacity: 0.85; user-select: text; }
 .pane-queue { position: absolute; top: 4px; right: 58px; z-index: 2; opacity: 0; font-size: 11px; color: inherit; background: var(--btn); border: 1px solid var(--line2); border-radius: 4px; cursor: pointer; }
 .pane:hover .pane-queue { opacity: 0.8; }
+
+/* Simple mode: fewer buttons. Only hides; the features stay reachable by shortcut and turn back on with the pref. */
+body.simple #launchers,
+body.simple .pane-queue,
+body.simple #queue-btn,
+body.simple #split-label,
+body.simple #pick-all-label,
+body.simple #multi-bar,
+body.simple #blocks .pick { display: none !important; }
