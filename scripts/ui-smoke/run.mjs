@@ -948,6 +948,23 @@ check(document.querySelectorAll(".tab-btn").length >= 2, "new tab shortcut opens
   press({ key: "Escape", code: "Escape" });
 }
 
+// scrolled to the top of a full scrollback: a bar offers the full output from disk
+{
+  const [term, fire] = globalThis.__onScroll.at(-1);
+  const bar = [...document.querySelectorAll(".older-bar")].at(-1);
+  fire();
+  check(bar?.hidden, "no older-output bar while the scrollback is not full");
+  Object.assign(term.buffer.active, { length: term.rows + term.options.scrollback, baseY: 100, viewportY: 0 });
+  fire();
+  check(bar && !bar.hidden, "the older-output bar shows at the top of a full scrollback");
+  const before = globalThis.__calls.filter(([c]) => c === "session_len").length;
+  [...bar.querySelectorAll("button")].find((b) => b.textContent === "Open full output")?.click();
+  await wait(30);
+  check(bar.hidden && globalThis.__calls.filter(([c]) => c === "session_len").length === before + 1, "Open full output opens the viewer on the saved file");
+  press({ key: "Escape", code: "Escape" });
+  Object.assign(term.buffer.active, { length: 0, baseY: 0, viewportY: 0 });
+}
+
 // Simple mode: the menu item turns it on (body.simple, shorter menu) and off again
 {
   const openMenu = () => { document.getElementById("menu-btn").click(); return [...document.querySelectorAll("#menu button")]; };

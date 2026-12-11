@@ -140,10 +140,10 @@ mark.w-note { color: var(--note-fg); background: var(--note-bg); }
 
 #main { position: relative; }
 /* inside the Commands panel (not over the terminal and its scrollbar), above everything else */
-#blocks-toggle { position: absolute; top: 50%; right: calc(var(--panel-w) - 18px); z-index: 60; width: 18px; height: 52px; margin-top: -26px; padding: 0; font-size: 16px; line-height: 52px; color: inherit; background: var(--bg2); border: 1px solid var(--line); border-right: none; border-radius: 8px 0 0 8px; cursor: pointer; opacity: 0.7; }
+#blocks-toggle { position: absolute; top: 50%; right: calc(var(--panel-w) - 18px); z-index: 60; width: 18px; height: 52px; margin-top: -26px; padding: 0; font-size: 16px; line-height: 52px; color: inherit; background: var(--bg2); border: 1px solid var(--line); border-left: none; border-radius: 0 8px 8px 0; cursor: pointer; opacity: 0.7; }
 #blocks-toggle:hover { opacity: 1; background: var(--btn); }
 #main.cmd-hidden #blocks { display: none; }
-#main.cmd-hidden #blocks-toggle { right: 0; }
+#main.cmd-hidden #blocks-toggle { right: 0; border-radius: 8px 0 0 8px; border-left: 1px solid var(--line); border-right: none; }
 
 .block-list li { position: relative; }
 .copy-pop { position: absolute; top: 100%; right: 0; z-index: 8; display: flex; flex-direction: column; min-width: 190px; padding: 4px; background: var(--bg2); border: 1px solid var(--line2); border-radius: 8px; box-shadow: 0 6px 20px #0007; }
@@ -349,3 +349,8 @@ body.simple #split-label,
 body.simple #pick-all-label,
 body.simple #multi-bar,
 body.simple #blocks .pick { display: none !important; }
+
+/* shown when a terminal is scrolled to the top of a full scrollback: the rest is on disk */
+.older-bar { position: absolute; left: 8px; right: 40px; top: 8px; z-index: 6; display: flex; gap: 8px; align-items: center; padding: 6px 10px; font-size: 12px; background: var(--bg2); border: 1px solid var(--line2); border-radius: 6px; box-shadow: 0 4px 14px #0006; }
+.older-bar[hidden] { display: none; }
+.older-bar span { flex: 1; min-width: 0; }

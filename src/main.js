@@ -320,6 +320,7 @@ class Pane {
     this.buildFindBar();
     this.registerCommandMarks();
     this.registerFolderLinks();
+    this.buildOlderBar();
 
     // "windows" style: Ctrl+C copies when text is selected (otherwise it interrupts), Ctrl+V pastes
     this.term.attachCustomKeyEventHandler((e) => {
@@ -452,6 +453,32 @@ class Pane {
       }
       return false;
     });
+  }
+
+  // The terminal keeps only `scrollback` lines; everything is saved on disk. Scrolled to the very top of a full buffer, a bar
+  // offers the whole output in the viewer, which reads it from the file a screen at a time instead of holding it in memory.
+  buildOlderBar() {
+    const bar = document.createElement("div");
+    bar.className = "older-bar";
+    bar.hidden = true;
+    const text = document.createElement("span");
+    text.textContent = "Older lines were dropped here (the terminal keeps the last " + prefs.scrollback.toLocaleString() + "). All of it is saved on disk.";
+    const open = Object.assign(document.createElement("button"), { textContent: "Open full output" });
+    open.onclick = (e) => { e.stopPropagation(); bar.hidden = true; analyzeFull(this); };
+    const close = Object.assign(document.createElement("button"), { textContent: "✕", title: "Hide" });
+    close.onclick = (e) => { e.stopPropagation(); bar.hidden = true; this.olderDismissed = true; };
+    bar.append(text, open, close);
+    this.el.append(bar);
+    const check = () => {
+      const b = this.term.buffer.active;
+      const full = b.length >= this.term.rows + (this.term.options.scrollback || 0);
+      const atTop = b.viewportY === 0 && b.baseY > 0;
+      if (!atTop) this.olderDismissed = false;
+      bar.hidden = !(full && atTop) || this.olderDismissed || this.id === null;
+      if (!bar.hidden) text.firstChild.textContent = `Older lines were dropped here (the terminal keeps the last ${(this.term.options.scrollback || 0).toLocaleString()}). All of it is saved on disk.`;
+    };
+    this.term.onScroll(check);
+    this.termEl.addEventListener("wheel", () => requestAnimationFrame(check), { passive: true });
   }
 
   // Words in the output that are folders or files (for example in `ls` output): Ctrl+click opens them,
@@ -1275,8 +1302,20 @@ function setCommandsHidden(hidden) {
   $("main").classList.toggle("cmd-hidden", hidden);
   $("blocks-toggle").textContent = hidden ? "‹" : "›";
   requestAnimationFrame(() => { for (const p of panes.values()) { try { p.fit.fit(); } catch {} } });
+  placeBlocksToggle();
 }
 $("blocks-toggle").onclick = () => setCommandsHidden(!prefs.commandsHidden);
+// The ‹ › button sits inside the Commands panel's left padding, measured from where the panel really is: a width guessed in CSS
+// could put it over the terminal's scrollbar. With the panel hidden, the CSS puts it at the right edge.
+function placeBlocksToggle() {
+  const btn = $("blocks-toggle"), panel = $("blocks");
+  const parent = btn.offsetParent;
+  if (prefs.commandsHidden || !parent || !panel.offsetWidth) { btn.style.left = ""; btn.style.right = ""; return; }
+  btn.style.right = "auto";
+  btn.style.left = `${panel.getBoundingClientRect().left - parent.getBoundingClientRect().left + 1}px`;
+}
+if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => placeBlocksToggle()).observe($("blocks"));
+window.addEventListener("resize", () => placeBlocksToggle());
 
 // ---------------------------------------------------------------- zoom, fullscreen
 
