@@ -60,6 +60,7 @@ const PREF_DEFAULTS = {
   autoFix: "off", // off | passive (offer a fix after "command not found") | prefill (type it, you press Enter) | aggressive (run it when sure and harmless)
   autoFixLevel: "medium", // high | medium | low: how sure a suggestion must be
   alwaysOnTop: false, // keep the window above other windows
+  screenReader: false, // xterm's screen reader support (off: it slows down large output)
   simpleMode: false, // hide the extras (colour buttons, queue buttons, multi-select, automation menu items); shortcuts keep working
   copyStyle: "terminal", // terminal: Ctrl+Shift+C/V only (Ctrl+C interrupts) | windows: Ctrl+C copies when text is selected, Ctrl+V pastes
   newestBottom: false, // Commands list: newest on top (true = first command on top, newest at the bottom, list follows the bottom)
@@ -239,6 +240,10 @@ function runInTerminal({ path, exec, text }) {
 }
 document.addEventListener("digterm-run", (e) => runInTerminal(e.detail));
 
+// The web view can refuse to read the clipboard; the keyboard paste goes another way and usually still works.
+const pasteFailed = (e) => toast(`Couldn't read the clipboard (${e?.message || e}). Try Ctrl+Shift+V.`, 5000);
+let layoutFailed = false;
+
 // A command's text: what the shell reported (133;E), else the echo between the prompt and the output.
 function commandText(b) {
   const one = (t) => t.split("\n").map((l) => l.trim()).filter(Boolean).join(" ");
@@ -274,15 +279,18 @@ class Pane {
     close.className = "pane-close";
     close.textContent = "✕";
     close.title = "Close pane";
+    close.setAttribute("aria-label", "Close pane");
     close.onclick = (e) => { e.stopPropagation(); closePane(this); };
     const zoomBtn = document.createElement("button");
     zoomBtn.className = "pane-zoom";
     zoomBtn.textContent = "⤢";
+    zoomBtn.setAttribute("aria-label", "Zoom this pane");
     zoomBtn.title = "Zoom this pane to fill the tab (Ctrl+Shift+Z)";
     zoomBtn.onclick = (e) => { e.stopPropagation(); toggleZoomPane(this); };
     const queueBtn = document.createElement("button");
     queueBtn.className = "pane-queue";
     queueBtn.textContent = "+Q";
+    queueBtn.setAttribute("aria-label", "Add commands to the queue");
     queueBtn.title = "Add commands to run in this terminal after the current one (Ctrl+Shift+E)";
     queueBtn.onclick = (e) => { e.stopPropagation(); focusPane(this); showQueueDialog(); };
     this.el.append(this.termEl, queueBtn, zoomBtn, close);
@@ -309,6 +317,7 @@ class Pane {
       fontSize: this.font,
       allowProposedApi: true, // decorations (Hide) are still marked experimental in xterm.js
       scrollback: prefs.scrollback, // full output is kept on disk by the backend, not here
+      screenReaderMode: prefs.screenReader,
       theme: XTERM_THEMES[effectiveTheme()],
     });
     this.fit = new FitAddon();
@@ -368,6 +377,7 @@ class Pane {
     const caseBtn = mk("Aa", "Match case");
     const all = mk("All output", "Search this terminal's full saved output in the viewer");
     const x = mk("✕", "Close (Esc)");
+    for (const [btn, name] of [[prev, "Previous match"], [next, "Next match"], [x, "Close find"]]) btn.setAttribute("aria-label", name);
     let matchCase = false;
     const opts = () => ({ caseSensitive: matchCase });
     input.addEventListener("input", () => this.search.findNext(input.value, opts()));
@@ -466,6 +476,7 @@ class Pane {
     const open = Object.assign(document.createElement("button"), { textContent: "Open full output" });
     open.onclick = (e) => { e.stopPropagation(); bar.hidden = true; analyzeFull(this); };
     const close = Object.assign(document.createElement("button"), { textContent: "✕", title: "Hide" });
+    close.setAttribute("aria-label", "Hide this notice");
     close.onclick = (e) => { e.stopPropagation(); bar.hidden = true; this.olderDismissed = true; };
     bar.append(text, open, close);
     this.el.append(bar);
@@ -556,7 +567,7 @@ class Pane {
       if (this.liveHides().length) items.push([`Show all hidden text (${this.liveHides().length})`, () => this.showHides([...this.hides])]);
       items.push(...moveTabItems([this], "Move to tab"));
       items.push(["Reset terminal display", () => this.term.reset()]); // clears a broken state, e.g. after cat of a binary file
-      items.push(["Paste", () => navigator.clipboard.readText().then((t) => t && this.term.paste(t)).catch(() => {})]);
+      items.push(["Paste", () => navigator.clipboard.readText().then((t) => t && this.term.paste(t)).catch(pasteFailed)]);
       showContextMenu(e.clientX, e.clientY, items);
     });
   }
@@ -904,6 +915,7 @@ class Pane {
     const more = document.createElement("button");
     more.textContent = "▾";
     more.title = "Copy options";
+    more.setAttribute("aria-label", "Copy options");
     more.onclick = (e) => {
       e.stopPropagation();
       document.querySelectorAll(".copy-pop").forEach((n) => n.remove());
@@ -1232,6 +1244,7 @@ function renderTabBar(force = false) {
     if (tab.temp) title.title = "Temporary tab: not saved, its output is deleted when it closes";
     const x = document.createElement("button");
     x.textContent = "✕";
+    x.setAttribute("aria-label", `Close tab ${tabTitle(tab)}`);
     x.onclick = (e) => { e.stopPropagation(); closeTab(tab); };
     b.append(title, x);
     b.onclick = () => selectTab(tab);
@@ -1281,6 +1294,7 @@ function toggleOverview(force) {
     cap.textContent = tab.panes.length > 1 ? `${tabTitle(tab)} · ${tab.panes.length} panes` : tabTitle(tab);
     const x = document.createElement("button");
     x.textContent = "✕";
+    x.setAttribute("aria-label", `Close tab ${tabTitle(tab)}`);
     x.onclick = (e) => { e.stopPropagation(); closeTab(tab); toggleOverview(true); };
     card.append(x, pre, cap);
     card.onclick = () => { ov.hidden = true; selectTab(tab); };
@@ -1525,6 +1539,7 @@ function openDialog(title, build) {
   t.textContent = title;
   const x = document.createElement("button");
   x.textContent = "✕";
+  x.setAttribute("aria-label", "Close");
   x.onclick = closeDialog;
   head.append(t, x);
   const body = document.createElement("div");
@@ -1658,6 +1673,10 @@ function showPreferences() {
     simple.type = "checkbox"; simple.checked = prefs.simpleMode;
     simple.onchange = () => setSimpleMode(simple.checked);
 
+    const reader = document.createElement("input");
+    reader.type = "checkbox"; reader.checked = prefs.screenReader;
+    reader.onchange = () => { prefs.screenReader = reader.checked; savePrefs(); for (const p of panes.values()) p.term.options.screenReaderMode = reader.checked; };
+
     const onTop = document.createElement("input");
     onTop.type = "checkbox"; onTop.checked = prefs.alwaysOnTop;
     onTop.onchange = () => setAlwaysOnTop(onTop.checked);
@@ -1677,6 +1696,7 @@ function showPreferences() {
       heading("Appearance"), opt("Theme", theme), opt("Font size", font),
       opt("Simple mode (hide colour buttons, queue buttons, multi-select and automation; shortcuts still work)", simple),
       opt("Always on top (keep the window above other windows)", onTop),
+      opt("Screen reader support in terminals (can slow down large output)", reader),
       opt("Smaller text when a tab has more terminals", auto),
       heading("Tabs"), opt("Tab title", titleStyle),
       heading("Startup"), opt("Restore directories on start", restore),
@@ -1725,7 +1745,7 @@ function showPasteDialog() {
     };
     row.append(
       mk("Open file…", () => picker.click()),
-      mk("Paste from clipboard", async () => { try { area.value = await navigator.clipboard.readText(); } catch {} }),
+      mk("Paste from clipboard", async () => { try { area.value = await navigator.clipboard.readText(); } catch (e) { pasteFailed(e); } }),
       mk("Analyze", () => {
         const text = area.value;
         if (!text) return;
@@ -2432,7 +2452,17 @@ async function persist() {
   const json = JSON.stringify(data);
   if (json === lastSaved) return;
   lastSaved = json;
-  try { await invoke("save_layout", { json }); } catch {}
+  try {
+    await invoke("save_layout", { json });
+    layoutFailed = false;
+  } catch (e) {
+    lastSaved = ""; // try again next time
+    if (!layoutFailed) { // said once, not on every retry
+      layoutFailed = true;
+      invoke("log_error", { text: `save_layout: ${e}` }).catch(() => {});
+      toast(`Couldn't save your tabs and folders: ${e}`, 6000);
+    }
+  }
 }
 
 setInterval(async () => {
