@@ -683,7 +683,7 @@ class Pane {
     head.append(numEl, cmdText);
     const label = Object.assign(document.createElement("span"), { className: "running-label" });
     const t0 = Date.now();
-    const tick = () => { label.textContent = `running · ${formatDuration(Date.now() - t0)}`; };
+    const tick = () => { label.textContent = `running · ${formatElapsed(Date.now() - t0)}`; }; // whole seconds: tenths jumped unevenly
     tick();
     const info = Object.assign(document.createElement("span"), { className: "block-info" });
     info.append(head, label);
@@ -701,6 +701,7 @@ class Pane {
       try {
         const u = await invoke("pty_usage", { id: this.id });
         if (u && u.procs) mem.textContent = `${formatKb(u.mem_kb)} · ${u.procs} process${u.procs > 1 ? "es" : ""} · biggest: ${u.top_name} ${formatKb(u.top_kb)}`;
+        if (u && u.procs === 1) mem.textContent = `${formatKb(u.mem_kb)} · ${u.top_name}`;
       } catch {}
     };
     const toBackground = () => {
@@ -724,12 +725,14 @@ class Pane {
           toast(n ? `Killed ${n} process${n > 1 ? "es" : ""}` : "Nothing to kill", 2500);
         } catch (e) { toast(String(e), 4000); }
       };
-      li.append(stopBtn, killBtn);
+      const actions = Object.assign(document.createElement("span"), { className: "bg-actions" }); // their own row, so the command keeps the full width
+      actions.append(follow, stopBtn, killBtn);
+      li.append(actions);
       pollMem();
       memTimer = setInterval(pollMem, 2000);
       if (this.running) this.running.memTimer = memTimer;
     };
-    this.running = { li, id: b.id, timer: setInterval(tick, 500), reveal: setTimeout(() => { li.hidden = false; }, 400), bg: setTimeout(toBackground, BG_AFTER_MS) };
+    this.running = { li, id: b.id, timer: setInterval(tick, 200), reveal: setTimeout(() => { li.hidden = false; }, 400), bg: setTimeout(toBackground, BG_AFTER_MS) };
     if (prefs.newestBottom) scrollBlocksToEnd();
   }
 
@@ -957,6 +960,14 @@ class Pane {
 
 function formatKb(kb) {
   return kb >= 1048576 ? `${(kb / 1048576).toFixed(1)} GB` : kb >= 1024 ? `${Math.round(kb / 1024)} MB` : `${kb} kB`;
+}
+
+// time of a command that is still running: 42 s, 3 m 05 s, 2 h 04 m
+function formatElapsed(ms) {
+  const s = Math.floor(ms / 1000), two = (n) => String(n).padStart(2, "0");
+  if (s < 60) return `${s} s`;
+  if (s < 3600) return `${Math.floor(s / 60)} m ${two(s % 60)} s`;
+  return `${Math.floor(s / 3600)} h ${two(Math.floor(s / 60) % 60)} m`;
 }
 
 function formatDuration(ms) {
