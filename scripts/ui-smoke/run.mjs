@@ -59,6 +59,14 @@ const check = (cond, msg) => { if (!cond) problems.push(`check failed: ${msg}`);
 check(document.querySelectorAll(".tab-btn").length === 1, "one tab at start");
 check(document.querySelectorAll(".pane").length === 1, "one pane at start");
 
+// first launch asks once about Simple mode
+{
+  const answer = [...document.querySelectorAll(".simple-ask button")].find((b) => b.textContent === "Keep them");
+  check(answer, "first launch asks about Simple mode");
+  answer?.click();
+  check(!document.querySelector(".simple-ask") && !document.body.classList.contains("simple") && JSON.parse(w.localStorage.getItem("digterm.prefs")).simpleAsked === true, "the answer is saved and the question closes");
+}
+
 // open the menu and click every entry (dialogs are closed again with Escape)
 document.getElementById("menu-btn").click();
 await wait(20);
@@ -524,6 +532,16 @@ check(document.querySelectorAll(".tab-btn").length >= 2, "new tab shortcut opens
 }
 
 // right-click menu on a selected folder name: its entries must be clickable and reach the backend
+{
+  document.querySelector(".pane .pane-term").dispatchEvent(new w.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+  await wait(50);
+  const first = document.querySelector(".ctx-menu button");
+  check(first?.textContent === "Paste", "Paste is the first entry of the terminal's right-click menu");
+  const reads = globalThis.__calls.filter(([c]) => c === "clipboard_read").length;
+  first?.click();
+  await wait(30);
+  check(globalThis.__calls.filter(([c]) => c === "clipboard_read").length === reads + 1, "Paste reads the clipboard in the backend");
+}
 {
   globalThis.__selection = "docs";
   const termEl = document.querySelector(".pane .pane-term");

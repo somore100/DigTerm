@@ -360,4 +360,7 @@ body.simple #blocks .pick { display: none !important; }
 /* shown when a terminal is scrolled to the top of a full scrollback: the rest is on disk */
 .older-bar { position: absolute; left: 8px; right: 40px; top: 8px; z-index: 6; display: flex; gap: 8px; align-items: center; padding: 6px 10px; font-size: 12px; background: var(--bg2); border: 1px solid var(--line2); border-radius: 6px; box-shadow: 0 4px 14px #0006; }
 .older-bar[hidden] { display: none; }
+.simple-ask { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 10px; font-size: 12px; background: var(--bg2); border-bottom: 1px solid var(--line2); }
+.simple-ask span { flex: 1; min-width: 200px; }
+.simple-ask button { font: inherit; color: inherit; background: var(--btn); border: 1px solid var(--line2); border-radius: 4px; padding: 2px 10px; cursor: pointer; }
 .older-bar span { flex: 1; min-width: 0; }

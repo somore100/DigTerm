@@ -10,4 +10,5 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] } # gzip for old saved output
 portable-pty = "0.9"
+arboard = { version = "3", default-features = false } # reading the clipboard: the web view refuses to
 serde = { version = "1", features = ["derive"] }

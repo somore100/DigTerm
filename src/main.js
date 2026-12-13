@@ -61,6 +61,7 @@ const PREF_DEFAULTS = {
   autoFixLevel: "medium", // high | medium | low: how sure a suggestion must be
   alwaysOnTop: false, // keep the window above other windows
   screenReader: false, // xterm's screen reader support (off: it slows down large output)
+  simpleAsked: false, // the first-launch question about Simple mode was answered (or Simple mode was switched by hand)
   simpleMode: false, // hide the extras (colour buttons, queue buttons, multi-select, automation menu items); shortcuts keep working
   copyStyle: "terminal", // terminal: Ctrl+Shift+C/V only (Ctrl+C interrupts) | windows: Ctrl+C copies when text is selected, Ctrl+V pastes
   newestBottom: false, // Commands list: newest on top (true = first command on top, newest at the bottom, list follows the bottom)
@@ -240,7 +241,8 @@ function runInTerminal({ path, exec, text }) {
 }
 document.addEventListener("digterm-run", (e) => runInTerminal(e.detail));
 
-// The web view can refuse to read the clipboard; the keyboard paste goes another way and usually still works.
+// The web view refuses to read the clipboard, so the backend does it; the keyboard paste goes another way.
+const readClipboard = () => invoke("clipboard_read").then((t) => t ?? "");
 const pasteFailed = (e) => toast(`Couldn't read the clipboard (${e?.message || e}). Try Ctrl+Shift+V.`, 5000);
 let layoutFailed = false;
 
@@ -546,7 +548,7 @@ class Pane {
       const cwd = cwdForLine(this.marks, this.targetLine ?? Infinity, this.cwd);
       const selected = this.term.getSelection();
       e.preventDefault();
-      const items = [];
+      const items = [["Paste", () => readClipboard().then((t) => t && this.term.paste(t)).catch(pasteFailed)]];
       let info = null;
       if (name && this.id !== null) {
         try { info = (await lookup([name], cwd))[0]; } catch {}
@@ -567,7 +569,6 @@ class Pane {
       if (this.liveHides().length) items.push([`Show all hidden text (${this.liveHides().length})`, () => this.showHides([...this.hides])]);
       items.push(...moveTabItems([this], "Move to tab"));
       items.push(["Reset terminal display", () => this.term.reset()]); // clears a broken state, e.g. after cat of a binary file
-      items.push(["Paste", () => navigator.clipboard.readText().then((t) => t && this.term.paste(t)).catch(pasteFailed)]);
       showContextMenu(e.clientX, e.clientY, items);
     });
   }
@@ -1408,6 +1409,8 @@ function setDefaultFont(px) {
 // Simple mode only hides things (CSS on body.simple and a shorter menu); every feature stays reachable by its shortcut.
 function setSimpleMode(on) {
   prefs.simpleMode = on;
+  prefs.simpleAsked = true;
+  document.querySelector(".simple-ask")?.remove();
   savePrefs();
   document.body.classList.toggle("simple", on);
 }
@@ -1756,7 +1759,7 @@ function showPasteDialog() {
     };
     row.append(
       mk("Open file…", () => picker.click()),
-      mk("Paste from clipboard", async () => { try { area.value = await navigator.clipboard.readText(); } catch (e) { pasteFailed(e); } }),
+      mk("Paste from clipboard", async () => { try { area.value = await readClipboard(); } catch (e) { pasteFailed(e); } }),
       mk("Analyze", () => {
         const text = area.value;
         if (!text) return;
@@ -2534,6 +2537,17 @@ await listen("pty-exit", (e) => {
 
 applyCommandOrder();
 document.body.classList.toggle("simple", !!prefs.simpleMode);
+// asked once, on first launch; an isolated window saves nothing, so it would ask every time
+if (!ISOLATED && !prefs.simpleAsked && !prefs.simpleMode) {
+  const bar = Object.assign(document.createElement("div"), { className: "simple-ask" });
+  const text = Object.assign(document.createElement("span"), { textContent: "Digterm has extra tools (queue, colour buttons, multi-select). You can change this later in the menu." });
+  const keep = Object.assign(document.createElement("button"), { textContent: "Keep them" });
+  keep.onclick = () => setSimpleMode(false);
+  const simple = Object.assign(document.createElement("button"), { textContent: "Simple view" });
+  simple.onclick = () => setSimpleMode(true);
+  bar.append(text, keep, simple);
+  document.getElementById("main").before(bar);
+}
 if (prefs.alwaysOnTop) getCurrentWindow().setAlwaysOnTop(true).catch(() => {});
 renderLaunchers();
 invoke("clear_unpacked").catch(() => {});
