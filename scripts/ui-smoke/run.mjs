@@ -734,6 +734,16 @@ check(document.querySelectorAll(".tab-btn").length >= 2, "new tab shortcut opens
   check(!document.querySelector(".queue-bar"), "the queue bar goes away when all have run");
 }
 
+// input boxes in button commands
+{
+  const { inputParts, quoteValue } = await import("../../src/launchers.js");
+  const slot = (line) => inputParts(line).find((p) => typeof p !== "string");
+  check(slot(`git commit -m "{?message}"`).quote === '"' && slot("cd {?dir}").quote === "" && slot("echo '{?x}'").quote === "'" && inputParts("find . -exec rm {} \; ${HOME} {a,b}").length === 1, "input boxes are found with their quotes, and other braces are left alone");
+  check(quoteValue('say "hi" $HOME `x`', '"') === 'say \\"hi\\" \\$HOME \\`x\\`', "text in double quotes cannot run anything");
+  check(quoteValue("a; rm -rf x", "") === "'a; rm -rf x'" && quoteValue("it's", "'") === "it'\\''s" && quoteValue("~/my dir", "") === "~/'my dir'" && quoteValue("main", "") === "main", "unquoted values stay one argument");
+  check(quoteValue("a\nb", "") === null && quoteValue('a"b', "", true) === null, "values that cannot be passed safely are refused");
+}
+
 // colour buttons
 {
   const { normalize } = await import("../../src/launchers.js");
@@ -756,6 +766,32 @@ check(document.querySelectorAll(".tab-btn").length >= 2, "new tab shortcut opens
   [...dlg.querySelectorAll("button")].find((b) => b.textContent === "Save").click();
   await wait(20);
   check(host.querySelectorAll(".launcher").length === 1, "saving adds a coloured button");
+  { // a button with an input box asks first, then types the filled command without running it
+    host.querySelector(".launcher-add").click();
+    await wait(20);
+    dlg.querySelector("input").value = "commit";
+    dlg.querySelector("textarea").value = 'git commit -m "{?what changed}"';
+    [...dlg.querySelectorAll("button")].find((b) => b.textContent === "Save").click();
+    await wait(20);
+    const typed = () => globalThis.__calls.filter(([c]) => c === "pty_write").map(([, a]) => a.data);
+    const n = typed().length;
+    [...host.querySelectorAll(".launcher")].find((b) => b.title.startsWith("commit")).click();
+    await wait(20);
+    const box = dlg.querySelector(".fill-line input");
+    check(box?.placeholder === "what changed" && box.value === "" && typed().length === n, "clicking shows an empty input box with the hint, and types nothing yet");
+    box.value = "fix it";
+    box.dispatchEvent(new w.Event("input", { bubbles: true }));
+    dlg.querySelector("form button[type=submit]").click();
+    await wait(20);
+    check(dlg.hidden && typed().at(-1)?.endsWith('git commit -m "fix it"') && !/\r/.test(typed().at(-1)), "the filled command is typed without Enter");
+    // remove it again, the checks below expect one button
+    const list = JSON.parse(w.localStorage.getItem("digterm.buttons")).filter((l) => l.name !== "commit");
+    [...host.querySelectorAll(".launcher")].find((b) => b.title.startsWith("commit")).dispatchEvent(new w.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    await wait(20);
+    [...document.querySelectorAll(".ctx-menu button")].find((b) => b.textContent === "Delete").click();
+    await wait(20);
+    check(host.querySelectorAll(".launcher").length === list.length, "the test button is removed");
+  }
   const spawns = () => globalThis.__calls.filter(([c]) => c === "pty_spawn").length;
   const before = spawns();
   host.querySelector(".launcher").click();

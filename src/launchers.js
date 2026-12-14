@@ -1,8 +1,8 @@
 // Colour buttons: saved recipes (commands + folder + where to run) kept in localStorage. Pure helpers, no UI.
 import { parseLines } from "./batch.js";
 
-export const PALETTE = ["#7c3aed", "#2563eb", "#0891b2", "#16a34a", "#ca8a04", "#ea580c", "#dc2626", "#db2777"];
-export const WHERE = [["paste", "Type it in the current terminal (you press Enter)"], ["tab", "In a new tab"], ["split", "In a new pane next to this one"], ["current", "In the current terminal"]];
+export const PALETTE = ["#7c3aed", "#2563eb", "#0891b2", "#16a34a", "#ca8a04", "#ea580c", "#dc2626", "#db2777", "#65a30d", "#0d9488", "#4f46e5", "#c026d3", "#e11d48", "#92400e", "#64748b", "#d4d4d8"];
+export const WHERE = [["paste", "Type it only, do not run it (you press Enter)"], ["tab", "In a new tab"], ["split", "In a new pane next to this one"], ["current", "In the current terminal"]];
 const KEY = "digterm.buttons";
 
 export function loadLaunchers() {
@@ -16,6 +16,39 @@ export function loadLaunchers() {
 
 export function saveLaunchers(list) {
   try { localStorage.setItem(KEY, JSON.stringify(list)); } catch {}
+}
+
+// Input boxes: {?hint} in a command is filled in when the button is clicked. A line is split into plain text and
+// slots; `quote` says which quotes surround the slot, so the value can be made safe for that place.
+export function inputParts(line, win = false) {
+  const parts = [];
+  let quote = "", last = 0, i = 0;
+  while (i < line.length) {
+    const m = line[i] === "{" && line[i + 1] === "?" ? /^\{\?([^{}]*)\}/.exec(line.slice(i)) : null;
+    if (m) {
+      parts.push(line.slice(last, i), { hint: m[1].trim(), quote });
+      last = i += m[0].length;
+      continue;
+    }
+    const c = line[i];
+    if (c === "\\" && quote !== "'" && !win) { i += 2; continue; } // on Windows a backslash is part of a path
+    if (quote) { if (c === quote) quote = ""; } else if (c === "'" || c === '"') quote = c;
+    i++;
+  }
+  parts.push(line.slice(last));
+  return parts;
+}
+
+// What gets typed for a value: always plain text to the shell, never a new command. null: cannot be done safely.
+export function quoteValue(v, quote, win = false) {
+  if (/[\x00-\x1f\x7f]/.test(v)) return null;
+  const plain = /^[\w./:@%+,-]+$/.test(v) || (win && /^[\w.\\/:@+,-]+$/.test(v));
+  if (win) return v.includes('"') ? null : quote || plain ? v : `"${v}"`;
+  if (quote === "'") return v.replaceAll("'", "'\\''");
+  if (quote === '"') return v.replace(/[\\"$`]/g, "\\$&").replaceAll("!", `"'!'"`); // ! would recall history
+  if (plain || v === "~") return v;
+  if (v.startsWith("~/")) return `~/${quoteValue(v.slice(2), "", win)}`; // keep ~ meaning the home folder
+  return `'${v.replaceAll("'", "'\\''")}'`;
 }
 
 // Cleans one recipe from the editor or from storage; null when it has no name or no command.

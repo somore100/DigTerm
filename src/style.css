@@ -292,7 +292,10 @@ table.dict td:not(:first-child):hover { background: var(--hover); }
 .launcher.on { border-color: var(--fg); box-shadow: 0 0 6px var(--c); animation: pulse 1.6s ease-in-out infinite; }
 @keyframes pulse { 50% { box-shadow: 0 0 1px var(--c); } }
 .launcher-add { width: 22px; height: 22px; padding: 0; border-radius: 50%; background: none; border: 1px dashed var(--line2); color: var(--fg); cursor: pointer; }
-.swatches { display: flex; gap: 6px; }
+.swatches { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 210px; }
+.fill-line { font-family: monospace; white-space: pre-wrap; word-break: break-all; line-height: 2; }
+.fill-line input { font: inherit; max-width: 100%; color: inherit; background: var(--bg); border: none; border-bottom: 2px solid var(--line2); border-radius: 3px 3px 0 0; padding: 0 4px; }
+.fill-line input:focus { outline: none; border-bottom-color: var(--focus); }
 .swatches button { width: 20px; height: 20px; border-radius: 50%; border: 2px solid transparent; padding: 0; cursor: pointer; }
 .swatches button.sel { border-color: var(--fg); }
 .dialog.wide { width: min(1200px, 96vw); }

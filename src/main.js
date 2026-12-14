@@ -11,7 +11,7 @@ import { runCommand, runnableSelection } from "./runfile.js";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openAnalyze, finishFollow } from "./analyze.js";
 import { maskCopy, loadMask, saveMask, copyLater } from "./mask.js";
-import { loadLaunchers, saveLaunchers, normalize, PALETTE, WHERE } from "./launchers.js";
+import { loadLaunchers, saveLaunchers, normalize, PALETTE, WHERE, inputParts, quoteValue } from "./launchers.js";
 import { loadTriggers, saveTriggers, normalizeTrigger, Watcher } from "./triggers.js";
 import { PRESETS, platformOf, presetCommands, presetAsButton } from "./presets.js";
 import { renderCompare } from "./compare.js";
@@ -1881,10 +1881,61 @@ const launcherBusy = (l) => {
   return !!p && [...panes.values()].includes(p) && !!(p.running || p.queue);
 };
 
-async function runLauncher(l) {
+function runLauncher(l) {
   const old = launched.get(l.id);
   const lines = parseLines(l.commands);
   if (CONTROL.test(l.cwd)) return toast("The folder of this button contains control characters");
+  // checked before anything is asked, so nothing typed into the input boxes gets thrown away
+  if ((l.where === "tab" || l.where === "split") && launcherBusy(l)) { selectTab(old.tab); focusPane(old); return; } // already running in its own tab or pane: show it
+  if (l.where === "current" && activePane?.running) return toast("A command is still running in this terminal");
+  if (lines.some((line) => inputParts(line, IS_WIN).length > 1)) return askInputs(l.name, lines, l.where === "paste" ? "Type it" : "Run", (filled) => startLauncher(l, filled));
+  return startLauncher(l, lines);
+}
+
+// The command with its input boxes in place. Tab goes to the next box, Enter finishes. Boxes with the same hint share one value.
+function askInputs(title, lines, action, done) {
+  openDialog(title, (body) => {
+    const form = document.createElement("form");
+    const boxes = [];
+    const warn = Object.assign(document.createElement("div"), { className: "warn" });
+    const size = (b) => { b.size = Math.max(b.value.length, b.placeholder.length, 8) + 1; };
+    const rows = lines.map((line) => {
+      const row = Object.assign(document.createElement("div"), { className: "fill-line" });
+      const parts = inputParts(line, IS_WIN).map((part) => {
+        if (typeof part === "string") { row.append(part); return part; }
+        const box = Object.assign(document.createElement("input"), { type: "text", placeholder: part.hint || "write here", spellcheck: false, autocomplete: "off", autocapitalize: "off" });
+        box.setAttribute("aria-label", part.hint || "Value");
+        box.oninput = () => {
+          warn.textContent = "";
+          for (const o of boxes) if (o === box || (part.hint && o.dataset.hint === part.hint)) { o.value = box.value; size(o); }
+        };
+        box.dataset.hint = part.hint;
+        size(box);
+        boxes.push(box);
+        row.append(box);
+        return { box, quote: part.quote };
+      });
+      form.append(row);
+      return parts;
+    });
+    const note = Object.assign(document.createElement("div"), { className: "note", textContent: "Tab: next box. Enter: finish. What you write is passed to the command as plain text." });
+    const go = Object.assign(document.createElement("button"), { type: "submit", textContent: action, className: "linkbtn" });
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const empty = boxes.find((b) => !b.value);
+      if (empty) { warn.textContent = "Fill in every box."; return empty.focus(); }
+      const filled = rows.map((parts) => parts.map((p) => (typeof p === "string" ? p : quoteValue(p.box.value, p.quote, IS_WIN))));
+      if (filled.some((parts) => parts.includes(null))) return void (warn.textContent = "A value contains a character that cannot be passed safely.");
+      closeDialog();
+      done(filled.map((parts) => parts.join("")));
+    };
+    form.append(note, warn, go);
+    body.append(form);
+    setTimeout(() => boxes[0]?.focus(), 0); // the dialog is still hidden while it is built
+  });
+}
+
+async function startLauncher(l, lines) {
   if (l.where === "paste") { // like a snippet: the text is typed at the prompt of whatever terminal is active, not run, and can be used again anywhere
     const p = activePane;
     if (!p || p.id === null) return;
@@ -1894,7 +1945,6 @@ async function runLauncher(l) {
     p.term.focus();
     return;
   }
-  if (l.where !== "current" && launcherBusy(l)) { selectTab(old.tab); focusPane(old); return; } // already running in its own tab or pane: show it
   const base = l.cwd || activePane?.cwd || undefined;
   let pane;
   if (l.where === "current") {
@@ -1977,7 +2027,15 @@ function showLauncherEditor(existing) {
       closeDialog();
       renderLaunchers();
     };
-    body.append(opt("Name", name), opt("Colour", swatches), opt("Folder", cwd), opt("Runs", where), cmds, warn, save);
+    const addBox = Object.assign(document.createElement("button"), { type: "button", textContent: "Insert input box", className: "linkbtn", title: "Adds {?hint} at the cursor. You fill it in when you click the button." });
+    addBox.onclick = () => {
+      const at = cmds.selectionStart;
+      cmds.setRangeText("{?hint}", at, cmds.selectionEnd, "end");
+      cmds.focus();
+      cmds.setSelectionRange(at + 2, at + 6); // "hint" is selected: type the gray text over it
+    };
+    const help = Object.assign(document.createElement("div"), { className: "note", textContent: 'Input box: {?gray text}, for example  git commit -m "{?what changed}"' });
+    body.append(opt("Name", name), opt("Colour", swatches), opt("Folder", cwd), opt("Runs", where), cmds, addBox, help, warn, save);
     name.focus();
   });
 }
