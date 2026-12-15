@@ -13,7 +13,7 @@ import zlib from "node:zlib";
 import { maskText } from "../../src/mask.js"; // the same secret patterns as the app's "Mask on copy"
 import { pathToFileURL } from "node:url";
 
-export const VERSION = "0.5.0";
+export const VERSION = "0.6.0";
 const MAX_LINES = 2000; // lines per read_output call
 const MAX_CHARS = 60000; // characters returned per call
 const MAX_RANGE = 16 << 20; // bytes of one command's output looked at per call

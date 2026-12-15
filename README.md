@@ -28,7 +28,7 @@ digterm build.log
 some-command 2>&1 | digterm -
 ```
 
-> **Status:** early development (0.5). Linux is the primary platform. Windows and macOS builds are
+> **Status:** early development (0.6). Linux is the primary platform. Windows and macOS builds are
 > produced by CI but are not finished yet (see [Platform support](#platform-support)). Not yet code-signed.
 > What is stable, experimental and planned is listed under [Project status](#project-status).
 
@@ -234,6 +234,12 @@ On Debian or Ubuntu use the equivalent `-dev` packages from the
 ## Roadmap
 
 Roughly in the order I plan to do them. Nothing here is promised, and the order may change.
+
+**Done in 0.6**
+- The shell reports each command's text itself (`133;E`), so the Commands list shows names reliably; Copy works on very large output;
+  Simple mode (fewer buttons), asked once on first launch; a bar when older lines were dropped from the terminal, with *Open full output*;
+  right-click Paste works (read by the backend); colour buttons with 16 colours and input boxes (`{?hint}`); the scrollbar sits at the pane edge;
+  a whole-second timer and tidier layout for background tasks; fixes for silent failures and screen-reader labels; stronger secret masking.
 
 **Done in 0.5**
 - Isolated windows (`digterm --isolated`) and temporary tabs that save nothing; add to queue (Ctrl+Shift+E, *+ Queue*, *+Q* on a pane);
