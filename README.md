@@ -82,6 +82,12 @@ Documentation: [features](docs/features/) · [keyboard shortcuts](docs/keyboard-
 - **Colour buttons** (menu → Colour buttons panel, off by default): a strip on the left with a coloured dot per saved
   recipe (name, colour, folder, commands, and whether it runs in a new tab, a new pane or the current terminal).
   Click to run; a pulsing ring means it is running and clicking again shows it. Right-click: edit, stop, delete.
+  16 colours. A button can also only *type* its text so you press Enter yourself (the default). **Input boxes**: write
+  `{?what changed}` in a command, for example `git commit -m "{?what changed}"`; clicking the button shows the command with
+  an underlined box in that place (the gray text goes away as you type, Tab moves to the next box). What you write is passed
+  as plain text, so quotes and `$` cannot run anything.
+- **Simple mode** (menu → Window, or Preferences; asked once on first launch): hides the colour buttons, queue buttons,
+  multi-select and the automation menu items. Shortcuts keep working.
 - **Compare two commands**: tick exactly two commands in the Commands list and press Compare. They open side by side
   with changed, added and removed lines marked; dates, times and ids are ignored (options to also ignore all numbers,
   show only differences, and jump to the next difference). Up to 8 MB per command.
@@ -293,8 +299,9 @@ Roughly in the order I plan to do them. Nothing here is promised, and the order 
 
 Known limits: the viewer's line index takes 8 bytes per line in memory (about 150 MB for a 1 GB log of ordinary lines; the index is
 built in pieces, so the output itself is not loaded), a single line longer than 8 MB is cut when shown, Copy refuses a command's output over 64 MB (copy a selection in the viewer instead), and the
-command text in the list is read back from the terminal's echo, so it can look odd after line editing. Both are on the
-to-do list. Please report problems in the [issue tracker](https://github.com/somore100/DigTerm/issues).
+command text in the list comes from the shell itself (bash and zsh); where the shell cannot report it (other shells, or
+several commands pasted together) it is read back from the terminal's echo and can look odd after line editing. Windows and
+macOS are untested. Please report problems in the [issue tracker](https://github.com/somore100/DigTerm/issues).
 
 ## Built with
 
