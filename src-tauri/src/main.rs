@@ -349,7 +349,13 @@ fn shell_command(shell: &str, dir: &Path, token: &str, scope: bool) -> Result<Co
         CommandBuilder::new(shell)
     };
     cmd.env("TERM", "xterm-256color");
-    match name {
+    let lower = name.to_ascii_lowercase();
+    match lower.trim_end_matches(".exe") {
+        "powershell" | "pwsh" => {
+            // no banner; the integration goes in as an encoded command (no script file, so the execution policy is not involved)
+            cmd.env("DIGTERM_MARK", token);
+            cmd.args(["-NoLogo", "-NoExit", "-EncodedCommand", &utf16le_base64(include_str!("../shell/integration.ps1"))]);
+        }
         "bash" => {
             cmd.env("DIGTERM_MARK", token); // read once by the script, which then removes it from the environment
             let rc = dir.join("integration.bash");
@@ -374,6 +380,94 @@ fn shell_command(shell: &str, dir: &Path, token: &str, scope: bool) -> Result<Co
         _ => {}
     }
     Ok(cmd)
+}
+
+/// The in-app self-test (menu): checks of the compiled backend on this very machine, the same logic the unit tests cover.
+/// Returns (name, passed, detail). Written as plain conditions, not assert!, so a failure is reported instead of crashing.
+#[tauri::command]
+async fn backend_selftest(app: AppHandle) -> Vec<(String, bool, String)> {
+    let mut out: Vec<(String, bool, String)> = Vec::new();
+    let mut check = |name: &str, ok: bool, detail: String| out.push((name.to_string(), ok, if ok { String::new() } else { detail }));
+
+    let data: Vec<u8> = [
+        &b"\x1b]133;A;tok\x07$ \x1b]133;B;tok\x07echo a\r\n"[..],
+        &b"\x1b]133;E;echo a%3B b;tok\x07\x1b]133;C;tok\x07a\n"[..],
+        &b"\x1b]133;D;0;tok\x07"[..],
+    ]
+    .concat();
+    let mut sc = Scanner::with_token("tok".into());
+    let mut cmds: Vec<Option<String>> = Vec::new();
+    sc.feed(&data, 0, &mut |b| cmds.push(b.command));
+    check("scanner finds a command and the text the shell reported", cmds == vec![Some("echo a; b".to_string())], format!("{cmds:?}"));
+
+    let mut forged = Scanner::with_token("tok".into());
+    let mut n = 0;
+    forged.feed(b"\x1b]133;C;bad\x07x\n\x1b]133;D;0;bad\x07", 0, &mut |_b| n += 1);
+    check("scanner ignores markers with a wrong secret", n == 0, format!("{n} blocks"));
+
+    check("decode_cmd turns %XX back into text", decode_cmd(b"a%3Bb") == "a;b" && decode_cmd(b"50%") == "50%", format!("{:?}", decode_cmd(b"a%3Bb")));
+    check("strip_ansi removes colours and titles", strip_ansi(b"\x1b[1;31mred\x1b[0m \x1b]0;t\x07text") == "red text", format!("{:?}", strip_ansi(b"\x1b[1;31mred\x1b[0m \x1b]0;t\x07text")));
+    check("has_word matches whole words only", has_word("build failed: x", "failed") && !has_word("errors found", "error"), String::new());
+    check("PowerShell startup text is encoded correctly", utf16le_base64("a") == "YQA=" && utf16le_base64("abc") == "YQBiAGMA", utf16le_base64("a"));
+    let (t1, t2) = (new_token(), new_token());
+    check("session secrets are 24 random hex characters", t1.len() == 24 && t1 != t2 && t1.chars().all(|c| c.is_ascii_hexdigit()), t1);
+
+    let dir = std::env::temp_dir().join(format!("digterm-selfcheck-{}", std::process::id()));
+    let indexed = (|| -> Result<(), String> {
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let p = dir.join("t.raw");
+        let mut text = String::new();
+        for i in 0..400_000 {
+            text.push_str(&format!("line {i}\n"));
+        }
+        fs::write(&p, &text).map_err(|e| e.to_string())?;
+        let starts = index_file(&p, 0, text.len() as u64)?;
+        if starts.len() != 400_000 || starts[1] != 7 {
+            return Err(format!("{} lines, second starts at {}", starts.len(), starts.get(1).copied().unwrap_or(0)));
+        }
+        Ok(())
+    })();
+    let _ = fs::remove_dir_all(&dir);
+    check("line index across read chunks (400,000 lines)", indexed.is_ok(), indexed.err().unwrap_or_default());
+
+    let writable = (|| -> Result<(), String> {
+        let d = data_dir(&app)?;
+        create_private_dir(&d).map_err(|e| e.to_string())?;
+        let f = d.join("selftest.tmp");
+        fs::write(&f, b"ok").map_err(|e| e.to_string())?;
+        let back = fs::read(&f).map_err(|e| e.to_string())?;
+        let _ = fs::remove_file(&f);
+        if back == b"ok" { Ok(()) } else { Err("read back something else".into()) }
+    })();
+    check("the data folder can be written and read", writable.is_ok(), writable.err().unwrap_or_default());
+    out
+}
+
+/// Base64 of the text as UTF-16LE: what PowerShell's -EncodedCommand expects.
+fn utf16le_base64(s: &str) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bytes: Vec<u8> = s.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+    let mut out = String::new();
+    for ch in bytes.chunks(3) {
+        let n = ((ch[0] as u32) << 16) | ((*ch.get(1).unwrap_or(&0) as u32) << 8) | (*ch.get(2).unwrap_or(&0) as u32);
+        out.push(T[((n >> 18) & 63) as usize] as char);
+        out.push(T[((n >> 12) & 63) as usize] as char);
+        out.push(if ch.len() > 1 { T[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if ch.len() > 2 { T[(n & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+/// The shell for a new terminal on Windows: PowerShell 7 if installed, else Windows PowerShell (`ls` works there, cmd.exe has no `ls`).
+/// choice "cmd" gives the command prompt (no command blocks there).
+fn windows_shell(choice: Option<&str>) -> String {
+    if choice == Some("cmd") {
+        return std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into());
+    }
+    let in_path = |name: &str| {
+        std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(name)).find(|f| f.is_file()))
+    };
+    in_path("pwsh.exe").map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| "powershell.exe".into())
 }
 
 #[derive(Clone, Serialize)]
@@ -408,6 +502,7 @@ fn pty_spawn(
     cwd: Option<String>,
     temp: Option<bool>,
     scope: Option<bool>,
+    shell: Option<String>,
 ) -> Result<Spawned, String> {
     let temp = temp.unwrap_or(false);
     let id = state.next_id.fetch_add(1, Ordering::Relaxed) + 1;
@@ -419,13 +514,7 @@ fn pty_spawn(
     let shell_dir = data_dir.join("shell");
     fs::create_dir_all(&shell_dir).map_err(|e| e.to_string())?;
 
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| {
-        if cfg!(windows) {
-            std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into())
-        } else {
-            "/bin/sh".into()
-        }
-    });
+    let shell = if cfg!(windows) { windows_shell(shell.as_deref()) } else { std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into()) };
     let token = new_token();
     let mut cmd = shell_command(&shell, &shell_dir, &token, scope.unwrap_or(false))?;
     let start_dir = cwd.filter(|d| Path::new(d).is_dir()).or_else(home_dir);
@@ -2601,7 +2690,7 @@ fn main() {
     }
     let app = tauri::Builder::default()
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![startup_open, pty_spawn, pty_write, pty_resize, pty_close, pty_cwd, pty_usage, log_error, read_crash_log, pty_kill, cache_size, path_info, open_path, open_url, open_mailto, system_info, clipboard_read, read_text_file, write_text_file, session_len, analyze_extend, home_dir, save_layout, load_layout, runs_usage, cleanup_runs, autoclean, autocompress, drop_empty_runs, is_isolated, open_isolated, clear_temp, list_archive, clear_unpacked, delete_runs, list_runs, scan_run, analyze_open_run, analyze_open_ranges, analyze_severity, read_block, analyze_open, analyze_close, analyze_open_text, analyze_open_file, analyze_lines, analyze_lengths, analyze_groups, analyze_patterns, analyze_pattern_lines, analyze_search])
+        .invoke_handler(tauri::generate_handler![startup_open, pty_spawn, pty_write, pty_resize, pty_close, pty_cwd, pty_usage, log_error, read_crash_log, pty_kill, cache_size, path_info, open_path, open_url, open_mailto, system_info, clipboard_read, backend_selftest, read_text_file, write_text_file, session_len, analyze_extend, home_dir, save_layout, load_layout, runs_usage, cleanup_runs, autoclean, autocompress, drop_empty_runs, is_isolated, open_isolated, clear_temp, list_archive, clear_unpacked, delete_runs, list_runs, scan_run, analyze_open_run, analyze_open_ranges, analyze_severity, read_block, analyze_open, analyze_close, analyze_open_text, analyze_open_file, analyze_lines, analyze_lengths, analyze_groups, analyze_patterns, analyze_pattern_lines, analyze_search])
         .build(tauri::generate_context!())
         .expect("error while building Digterm");
     app.run(|app, event| {
@@ -2725,6 +2814,14 @@ mod tests {
         let mut got: Vec<Option<String>> = Vec::new();
         sc.feed(&data, 0, &mut |b| got.push(b.command));
         assert_eq!(got, vec![None], "one block, text from the echo of the whole paste");
+    }
+
+    #[test]
+    fn utf16le_base64_matches_known_values() {
+        assert_eq!(utf16le_base64("a"), "YQA=");
+        assert_eq!(utf16le_base64("ab"), "YQBiAA==");
+        assert_eq!(utf16le_base64("abc"), "YQBiAGMA");
+        assert_eq!(utf16le_base64(""), "");
     }
 
     #[test]

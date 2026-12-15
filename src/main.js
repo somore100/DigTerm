@@ -15,6 +15,7 @@ import { loadLaunchers, saveLaunchers, normalize, PALETTE, WHERE, inputParts, qu
 import { loadTriggers, saveTriggers, normalizeTrigger, Watcher } from "./triggers.js";
 import { PRESETS, platformOf, presetCommands, presetAsButton } from "./presets.js";
 import { renderCompare } from "./compare.js";
+import { runSelfTest } from "./selftest.js";
 import { parseLines, startDelayMs } from "./batch.js";
 import { suggest, LEVELS } from "./suggest.js";
 import { COLUMNS, searchCommands } from "./cmddict.js";
@@ -53,6 +54,7 @@ const PREF_DEFAULTS = {
   autoSize: false, // smaller text when there are more terminals in a tab
   copyMode: "output", // output | command
   splitByEntry: true, // Analyze opens one command (true) or the whole run (false)
+  winShell: "powershell", // Windows: "powershell" (ls works, command blocks) or "cmd" (the command prompt)
   ownScope: false, // Linux: each new terminal's shell runs in its own systemd scope, so the system's memory killer can stop it without stopping Digterm
   pkgClick: true, // right Ctrl+click a package name in an install command types that command (you press Enter)
   folderLinks: true, // Ctrl+click a folder name in the output to cd into it
@@ -437,6 +439,7 @@ class Pane {
       cwd: this.cwd,
       temp: !!this.tab.temp,
       scope: !!prefs.ownScope && !IS_WIN,
+      shell: IS_WIN ? prefs.winShell : undefined,
     });
     this.id = info.id;
     this.runFile = info.run_file;
@@ -1623,6 +1626,9 @@ function showPreferences() {
     const scope = document.createElement("input");
     scope.type = "checkbox"; scope.checked = prefs.ownScope;
     scope.onchange = () => { prefs.ownScope = scope.checked; savePrefs(); };
+    const winShell = document.createElement("select");
+    for (const [v, l] of [["powershell", "PowerShell (ls works, command list)"], ["cmd", "Command Prompt (cmd.exe, no command list)"]]) winShell.add(new Option(l, v, false, prefs.winShell === v));
+    winShell.onchange = () => { prefs.winShell = winShell.value; savePrefs(); };
 
     const split = document.createElement("input");
     split.type = "checkbox"; split.checked = prefs.splitByEntry;
@@ -1718,6 +1724,7 @@ function showPreferences() {
  opt("Scrollback lines (full output is always saved to disk)", scroll),
       opt("Ctrl+click a folder or file name in the output to open it (archives are listed)", links),
       opt("Ctrl+click a package name in an install command to type that command (you press Enter)", pkg),
+      ...(IS_WIN ? [opt("Windows: shell for new terminals (applies to terminals opened from now on)", winShell)] : []),
       ...(IS_WIN ? [] : [opt("Linux: start new terminals in their own systemd scope (a runaway program is stopped without taking Digterm along; applies to terminals opened from now on)", scope)]),
       heading("Autocorrect"), opt("Commands that are not found (typos, Windows names on Linux)", fix), opt("How sure a fix must be to run by itself", fixLevel),
       heading("Privacy"), opt("Mask IPs, emails, user names and secrets when copying (details in the viewer)", mask),
@@ -2358,6 +2365,70 @@ function showHistory() {
   });
 }
 
+// Tests the running app itself (compiled code, shell, viewer, dialogs, dictionary) and gives a report to copy.
+function showSelfTest() {
+  if ($("selftest")) return;
+  const root = Object.assign(document.createElement("div"), { id: "selftest" });
+  const box = Object.assign(document.createElement("div"), { className: "st-box" });
+  const head = Object.assign(document.createElement("header"), { textContent: "Self-test" });
+  const close = Object.assign(document.createElement("button"), { textContent: "✕", ariaLabel: "Close" });
+  head.append(close);
+  const note = Object.assign(document.createElement("div"), { className: "note", textContent: "Tests this very app: the compiled backend, a real shell, the viewer, every dialog and the command dictionary. It opens temporary terminals and runs harmless commands in a throw-away folder it deletes afterwards. Shutdown, format and the like are never run. Output triggers may notify while it runs." });
+  const mkOpt = (text, on) => { const l = document.createElement("label"); const c = Object.assign(document.createElement("input"), { type: "checkbox", checked: on }); l.append(c, ` ${text}`); return [l, c]; };
+  const [lShell, cShell] = mkOpt("Shell tests (opens temporary terminals)", true);
+  const [lStress, cStress] = mkOpt("Stress tests (four terminals at once, many panes, menus)", true);
+  const start = Object.assign(document.createElement("button"), { textContent: "Start" });
+  const stop = Object.assign(document.createElement("button"), { textContent: "Stop", disabled: true });
+  const copy = Object.assign(document.createElement("button"), { textContent: "Copy report", disabled: true });
+  const bar = Object.assign(document.createElement("div"), { className: "st-bar" });
+  bar.append(start, stop, copy);
+  const summary = Object.assign(document.createElement("div"), { className: "st-summary" });
+  const list = Object.assign(document.createElement("div"), { className: "st-list" });
+  box.append(head, note, lShell, lStress, bar, summary, list);
+  root.append(box);
+  document.body.append(root);
+  let stopped = false, running = false, text = "";
+  const rows = new Map();
+  const mark = { run: "…", pass: "✓", fail: "✗", skip: "–" };
+  const count = (rs, s) => rs.filter((r) => r.status === s).length;
+  const all = [];
+  const report = (e) => {
+    let row = rows.get(e);
+    if (!row) { row = Object.assign(document.createElement("div"), { className: "st-row" }); rows.set(e, row); list.append(row); all.push(e); }
+    row.className = `st-row st-${e.status}`;
+    row.textContent = `${mark[e.status]} ${e.group}: ${e.name}${e.detail ? ` — ${e.detail}` : ""}`;
+    summary.textContent = `${count(all, "pass")} passed · ${count(all, "fail")} failed · ${count(all, "skip")} skipped`;
+    if (e.status === "fail" || e.status === "run") row.scrollIntoView?.({ block: "nearest" });
+  };
+  const end = () => { root.remove(); activePane?.term.focus(); };
+  close.onclick = () => { if (running) { stopped = true; } else end(); };
+  start.onclick = async () => {
+    if (running) return;
+    running = true; stopped = false; start.disabled = true; stop.disabled = false; copy.disabled = true;
+    list.replaceChildren(); rows.clear(); all.length = 0; summary.textContent = "Running…";
+    const dialogs = [["Preferences", showPreferences], ["Keyboard shortcuts", showShortcuts], ["History of earlier sessions", showHistory], ["Presets", showPresets], ["Output triggers", showTriggers], ["Run commands one by one", showBatchDialog], ["Add to queue", showQueueDialog], ["Analyze pasted text", showPasteDialog], ["Linux / Windows commands", showCommandDictionary], ["About", showAbout], ["Leave feedback", showFeedback], ["New colour button", () => showLauncherEditor(null)]];
+    const env = {
+      invoke, IS_WIN, shellKind: IS_WIN ? prefs.winShell : "posix", userAgent: navigator.userAgent, prefs,
+      version: await getVersion().catch(() => "unknown"),
+      activeTab: () => activeTab, selectTab, newTempTab: () => newTab(activePane?.cwd, undefined, true), closeTab, addPane, closePane,
+      dialogs, closeDialog, openAnalyze, toggleOverview, zoomAll, setTheme, stopped: () => stopped,
+      options: { shell: cShell.checked, stress: cStress.checked },
+    };
+    try {
+      const r = await runSelfTest(env, report);
+      text = r.text;
+      summary.textContent += stopped ? " · stopped" : ` · done${r.errors.length ? ` · ${r.errors.length} uncaught errors` : ""}`;
+    } catch (e) {
+      text = `The self-test itself crashed: ${e?.stack || e}`;
+      summary.textContent = text;
+    }
+    running = false; start.disabled = false; stop.disabled = true; copy.disabled = false;
+  };
+  stop.onclick = () => { stopped = true; };
+  copy.onclick = () => copyLater(Promise.resolve(text)).then(() => toast("Report copied: paste it where you report the problem"), () => toast("Copy failed", 3000));
+  start.focus();
+}
+
 function showAbout() {
   openDialog("About", (body) => {
     const wrap = document.createElement("div");
@@ -2496,6 +2567,7 @@ function renderMenu() {
   group("Help", () => {
     item("Linux / Windows commands…", null, showCommandDictionary);
     item("Keyboard shortcuts", "shortcuts", showShortcuts);
+    item("Run self-test…", null, showSelfTest);
     item("Leave feedback…", null, showFeedback);
     item("About Digterm", null, showAbout);
   });

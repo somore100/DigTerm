@@ -363,6 +363,19 @@ body.simple #blocks .pick { display: none !important; }
 /* shown when a terminal is scrolled to the top of a full scrollback: the rest is on disk */
 .older-bar { position: absolute; left: 8px; right: 40px; top: 8px; z-index: 6; display: flex; gap: 8px; align-items: center; padding: 6px 10px; font-size: 12px; background: var(--bg2); border: 1px solid var(--line2); border-radius: 6px; box-shadow: 0 4px 14px #0006; }
 .older-bar[hidden] { display: none; }
+#selftest { position: fixed; inset: 0; z-index: 120; display: flex; align-items: center; justify-content: center; background: #0007; }
+#selftest .st-box { width: min(760px, 94vw); max-height: 90vh; display: flex; flex-direction: column; gap: 6px; padding: 0 16px 14px; overflow: hidden; background: var(--bg2); color: var(--fg); border: 1px solid var(--line2); border-radius: 12px; box-shadow: 0 12px 40px #000a; font-size: 13px; }
+#selftest header { display: flex; justify-content: space-between; padding: 12px 0; font-weight: 600; border-bottom: 1px solid var(--line); }
+#selftest header button { font: inherit; color: inherit; background: transparent; border: none; cursor: pointer; }
+#selftest .st-bar { display: flex; gap: 8px; margin-top: 4px; }
+#selftest .st-bar button { font: inherit; color: inherit; background: var(--btn); border: 1px solid var(--line2); border-radius: 6px; padding: 3px 12px; cursor: pointer; }
+#selftest .st-bar button:disabled { opacity: 0.4; cursor: default; }
+#selftest .st-summary { font-weight: 600; min-height: 18px; }
+#selftest .st-list { overflow-y: auto; font-family: monospace; font-size: 12px; border: 1px solid var(--line); border-radius: 6px; min-height: 120px; max-height: 50vh; }
+#selftest .st-row { padding: 2px 8px; white-space: pre-wrap; word-break: break-word; }
+#selftest .st-fail { color: var(--fail); background: #f001; }
+#selftest .st-pass { color: var(--ok); }
+#selftest .st-skip { opacity: 0.55; }
 .simple-ask { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 10px; font-size: 12px; background: var(--bg2); border-bottom: 1px solid var(--line2); }
 .simple-ask span { flex: 1; min-width: 200px; }
 .simple-ask button { font: inherit; color: inherit; background: var(--btn); border: 1px solid var(--line2); border-radius: 4px; padding: 2px 10px; cursor: pointer; }

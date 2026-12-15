@@ -94,6 +94,11 @@ Documentation: [features](docs/features/) · [keyboard shortcuts](docs/keyboard-
 - **Add to queue** (Ctrl+Shift+E, or *+ Queue* in the Commands panel): commands that run in this terminal after the current one
   finishes. Nothing is typed into a program that is running.
 - **Temporary tab** and **isolated window** (menu, or `digterm --isolated`): nothing is saved. See [Command history](docs/features/command-history.md).
+- **Self-test** (menu → Help → Run self-test): tests the installed app itself, on your hardware: a Rust self-check of the compiled
+  backend, a real shell (command text, exit codes, large output, the viewer's backend), every dialog, the viewer's folding and
+  search, the command dictionary (each row that is safe is run in a throw-away folder that is deleted afterwards; shutdown, format and
+  the like are never run) and a stress part (four terminals at once, many panes, menus). *Copy report* gives text to paste into a bug report.
+  It cannot run `cargo test`: an installed app has no source or compiler.
 - **Linux / Windows commands** (menu): searchable reference table, including Digterm's own `folder` command. **Always on top** and the copy/paste key style are
   in Preferences.
 
@@ -234,7 +239,7 @@ On Debian or Ubuntu use the equivalent `-dev` packages from the
 | Platform | State |
 |---|---|
 | Linux | Primary target. Full feature set, tested on Fedora. |
-| Windows | Builds. Falls back to `cmd.exe`; no command blocks yet, folder restore not implemented. |
+| Windows | Builds. Starts PowerShell (7 if installed) with command blocks (written without being tried on Windows; Preferences can switch to `cmd.exe`, which has no command list), folder restore not implemented. |
 | macOS | Builds. Command blocks work with zsh; folder restore not implemented. |
 
 ## Roadmap

@@ -75,7 +75,7 @@ const count = menu.querySelectorAll("button").length;
 for (let i = 0; i < count; i++) {
   document.getElementById("menu-btn").click();
   const entry = menu.querySelectorAll("button")[i];
-  if (!/Simple mode/.test(entry?.textContent)) entry?.click(); // Simple mode shortens the menu and would shift the rest (checked at the end)
+  if (!/Simple mode|Run self-test/.test(entry?.textContent)) entry?.click(); // Simple mode shortens the menu and would shift the rest (checked at the end)
   await wait(20);
   if (!document.getElementById("dialog-host").hidden) press({ key: "Escape", code: "Escape" });
 }
@@ -1034,6 +1034,47 @@ check(document.querySelectorAll(".tab-btn").length >= 2, "new tab shortcut opens
   items.find((b) => b.textContent.includes("Simple mode"))?.click();
   check(!document.body.classList.contains("simple"), "Simple mode turns off again");
   if (!document.getElementById("menu").hidden) document.getElementById("menu-btn").click();
+}
+
+// the in-app self-test: starts from the menu, runs without a shell here, and its dictionary and dialog steps pass
+{
+  Object.defineProperty(w.navigator, "clipboard", { value: { writeText: async (t) => { globalThis.__clip = t; }, readText: async () => globalThis.__clip ?? "" }, configurable: true });
+  document.getElementById("menu-btn").click();
+  [...document.querySelectorAll("#menu button")].find((b) => b.textContent.includes("Help"))?.click();
+  const entry = [...document.querySelectorAll("#menu button")].find((b) => b.textContent.includes("Run self-test"));
+  check(entry, "the menu has Run self-test");
+  entry?.click();
+  await wait(30);
+  const st = document.getElementById("selftest");
+  check(st, "the self-test panel opens");
+  const boxes = st.querySelectorAll("input[type=checkbox]");
+  boxes[1].checked = true; // stress too, against the pretend shell
+  globalThis.__sessionLen = 100;
+  globalThis.__fakeShell = (t) => {
+    if (/^seq 1 (\d+)$/.test(t)) return { out: "", lines: Number(/(\d+)$/.exec(t)[1]) };
+    if (/exit 3/.test(t)) return { out: "", exit: 3 };
+    if (/mktemp/.test(t)) return { out: "/tmp/dt-selftest-abc123\n" };
+    if (/rm -rf/.test(t)) return { out: "cleaned\n" };
+    if (/^echo /.test(t)) return { out: `${t.replace(/^echo /, "").replace(/^'|'$/g, "")}\n` };
+    return { out: "alpha\nbeta\n" };
+  };
+  const startBtn = [...st.querySelectorAll("button")].find((b) => b.textContent === "Start");
+  startBtn.click();
+  for (let i = 0; i < 400 && !/done|stopped|crashed/.test(st.querySelector(".st-summary")?.textContent || ""); i++) await wait(50);
+  const summary = st.querySelector(".st-summary").textContent;
+  check(/done/.test(summary), `the self-test finishes: ${summary}`);
+  if (process.env.ST_DEBUG) console.log([...st.querySelectorAll(".st-row")].map((r) => r.textContent).join("\n"));
+  const rowFor = (re) => [...st.querySelectorAll(".st-row")].find((r) => re.test(r.textContent));
+  for (const re of [/Shell: A temporary terminal starts/, /Shell: A command makes a block/, /Shell: A failing command reports/, /Shell: Text with quotes/, /Shell: Several lines/, /Shell: Sandbox folder/, /Large output: 100,000 lines are captured/, /Shell: Cleanup of the sandbox/, /Dictionary: Every row has a task/, /Dictionary: The dialog shows every row/, /Dictionary: Every row has a test/, /Dialogs: Preferences opens/, /Dialogs: Linux \/ Windows commands opens/, /Dialogs: Menu opens/, /Compiled code/, /Clipboard/]) {
+    check(rowFor(re)?.classList.contains("st-pass"), `self-test step passes: ${re} -> ${rowFor(re)?.textContent}`);
+  }
+  check(st.querySelectorAll(".st-row").length > 25, "the self-test lists many steps");
+  check(!document.getElementById("analyze"), "the self-test leaves no viewer open");
+  globalThis.__fakeShell = null;
+  globalThis.__sessionLen = undefined;
+  [...st.querySelectorAll("button")].find((b) => b.textContent === "✕").click();
+  check(!document.getElementById("selftest"), "the self-test panel closes");
+  check(document.getElementById("dialog-host").hidden, "the self-test leaves no dialog open");
 }
 
 if (problems.length) {
