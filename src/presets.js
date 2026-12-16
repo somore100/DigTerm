@@ -1,3 +1,7 @@
+// Digterm: https://github.com/somore100/DigTerm
+// SPDX-FileCopyrightText: 2027 somore100
+// SPDX-License-Identifier: MIT
+
 // Presets: ready-made, read-only checks (disk, memory, network, ...). Each one only looks at the system: no command here
 // changes a file or a setting, installs anything or needs admin rights. Pure data, no UI.
 const PS = (s) => `powershell -NoProfile -Command "${s}"`;

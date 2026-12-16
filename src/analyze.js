@@ -1,3 +1,7 @@
+// Digterm: https://github.com/somore100/DigTerm
+// SPDX-FileCopyrightText: 2027 somore100
+// SPDX-License-Identifier: MIT
+
 import { invoke } from "@tauri-apps/api/core";
 import { maskCopy, loadMask, saveMask, MASK_KINDS, copyLater } from "./mask.js";
 import { copiedToast, toast } from "./toast.js";

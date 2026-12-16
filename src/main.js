@@ -1,3 +1,7 @@
+// Digterm: https://github.com/somore100/DigTerm
+// SPDX-FileCopyrightText: 2027 somore100
+// SPDX-License-Identifier: MIT
+
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
@@ -2433,7 +2437,7 @@ function showAbout() {
   openDialog("About", (body) => {
     const wrap = document.createElement("div");
     wrap.className = "about";
-    wrap.innerHTML = `<img src="/logo.png" alt="" /><h2>Digterm</h2><div>Version <span id="about-version">…</span> · MIT license</div>
+    wrap.innerHTML = `<img src="/logo.png" alt="" /><h2>Digterm</h2><div>Version <span id="about-version">…</span> · MIT license · © 2027 somore100</div>
       <p>A terminal that helps you understand large command output: every command's output is a block you can open in a viewer
       with folding, search and a compact view. Earlier sessions stay in History, and a read-only MCP server lets AI tools read them.</p>
       <table class="about-versions"></table>

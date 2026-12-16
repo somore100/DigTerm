@@ -1,3 +1,7 @@
+// Digterm: https://github.com/somore100/DigTerm
+// SPDX-FileCopyrightText: 2027 somore100
+// SPDX-License-Identifier: MIT
+
 // "Run": the command that runs a file, chosen by its extension (or by being an executable file).
 // The command is typed into the active terminal and entered, so it is visible there. Used only when you click Run.
 const UNIX = { py: "python3", sh: "bash", bash: "bash", zsh: "zsh", js: "node", mjs: "node", cjs: "node", rb: "ruby", pl: "perl", php: "php", lua: "lua", r: "Rscript", jl: "julia" };

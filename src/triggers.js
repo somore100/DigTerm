@@ -1,3 +1,7 @@
+// Digterm: https://github.com/somore100/DigTerm
+// SPDX-FileCopyrightText: 2027 somore100
+// SPDX-License-Identifier: MIT
+
 // Output triggers ("when this text appears in the output, tell me"). Pure helpers, no UI. For now the only action is
 // to notify: a message, a mark on the tab, and a desktop notification if the system allows it. A trigger never runs a
 // command, because text printed by a program must not be able to start one.

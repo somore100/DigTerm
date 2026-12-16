@@ -1,3 +1,7 @@
+// Digterm: https://github.com/somore100/DigTerm
+// SPDX-FileCopyrightText: 2027 somore100
+// SPDX-License-Identifier: MIT
+
 // Comparing two outputs: line normalisation, a line diff, and the side-by-side view.
 
 const TIME = [

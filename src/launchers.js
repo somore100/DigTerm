@@ -1,3 +1,7 @@
+// Digterm: https://github.com/somore100/DigTerm
+// SPDX-FileCopyrightText: 2027 somore100
+// SPDX-License-Identifier: MIT
+
 // Colour buttons: saved recipes (commands + folder + where to run) kept in localStorage. Pure helpers, no UI.
 import { parseLines } from "./batch.js";
 

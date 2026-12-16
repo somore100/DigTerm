@@ -97,7 +97,8 @@ Documentation: [features](docs/features/) · [keyboard shortcuts](docs/keyboard-
 - **Self-test** (menu → Help → Run self-test): tests the installed app itself, on your hardware: a Rust self-check of the compiled
   backend, a real shell (command text, exit codes, large output, the viewer's backend), every dialog, the viewer's folding and
   search, the command dictionary (each row that is safe is run in a throw-away folder that is deleted afterwards; shutdown, format and
-  the like are never run) and a stress part (four terminals at once, many panes, menus). *Copy report* gives text to paste into a bug report.
+  the like are never run), on Windows with PowerShell also the `cmd` commands of the dictionary through `cmd /c` (ones that need administrator
+  rights, the network or change something are skipped, with the reason), and a stress part (four terminals at once, many panes, menus). *Copy report* gives text to paste into a bug report.
   It cannot run `cargo test`: an installed app has no source or compiler.
 - **Linux / Windows commands** (menu): searchable reference table, including Digterm's own `folder` command. **Always on top** and the copy/paste key style are
   in Preferences.
@@ -314,4 +315,6 @@ macOS are untested. Please report problems in the [issue tracker](https://github
 
 ## License
 
-MIT
+MIT. Copyright (c) 2027 somore100. Every source file starts with a short header naming the project, its repository and the
+author, so a file copied out of the project still says where it came from. `npm run provenance` checks the headers;
+`node scripts/provenance.mjs apply` writes them (settings in `.provenance.json`).

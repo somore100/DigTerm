@@ -1,3 +1,7 @@
+// Digterm: https://github.com/somore100/DigTerm
+// SPDX-FileCopyrightText: 2027 somore100
+// SPDX-License-Identifier: MIT
+
 // In-app self-test: exercises the real running app (backend, shell integration, viewer, dialogs, dictionary) so problems
 // that only show on certain hardware, systems or compiled builds can be found and copied into a bug report.
 // It never touches anything outside a throw-away folder it creates itself (dt-selftest-*), and it refuses commands
@@ -59,7 +63,57 @@ export const RUN = {
   "Environment of the shell": { sh: "env | head -n 3", ps: "Get-ChildItem Env: | Select-Object -First 3", expect: /\S/ },
   "Computer name": { sh: "hostname", ps: "hostname", expect: /\S/ },
 };
+const CMD_ONLY = [
+  "System version",
+  "Search path for programs",
+  "Text encoding (code page)",
+  "Installed drivers",
+  "Network addresses in detail",
+  "Network card (MAC) addresses",
+  "Devices on the local network",
+  "Network statistics",
+  "Connections as numbers",
+  "Routing table",
+  "Look up a name (DNS)",
+  "DNS cache",
+  "Trace the route to a host",
+  "Trace the route with packet loss",
+  "List drives",
+  "Name (label) of a drive",
+  "Rename a drive's label",
+  "Free space on one drive",
+  "File system of a drive",
+  "Check a disk for errors",
+  "File compression state",
+  "Drive letter for a folder",
+  "Partition tool help",
+  "Folder tree",
+  "File types and their programs",
+  "Services of each process",
+  "Running services",
+  "All services",
+  "Scheduled tasks",
+  "Startup programs",
+  "Files opened from the network",
+  "Processor",
+  "Computer maker and model",
+  "Motherboard",
+  "BIOS version",
+  "Memory modules",
+  "Power plans",
+  "Sleep states",
+  "What can wake the computer",
+  "Speed test of CPU, memory, disk",
+  "Group policy in effect",
+  "Audit settings",
+  "Boot entries",
+  "Disk encryption state",
+  "Verify system files",
+  "Check the Windows image",
+  "Event log names",
+];
 export const SKIP = {
+  ...Object.fromEntries(CMD_ONLY.map((t) => [t, "only its Windows cmd command is tested (see the cmd group)"])),
   "Follow a file's end": "never ends (tail -f)",
   "Download a file": "needs the network",
   "Run as administrator": "needs administrator rights",
@@ -74,6 +128,106 @@ export const SKIP = {
   "Type an install command (Digterm)": "a mouse action, not a shell command",
   "List what is in an archive (Digterm)": "a mouse action, not a shell command",
 };
+
+// Windows cmd commands: run through "cmd /c" from PowerShell on Windows. A second entry is the reason it is not run.
+const WHY = {
+  net: "needs the network",
+  admin: "needs administrator rights",
+  asks: "asks for a new name and changes the drive",
+  disk: "partition tool, never started by the test",
+  heavy: "benchmark: stresses the machine and needs administrator rights",
+  screen: "clears the screen (Clear-Host is tested instead)",
+};
+export const WINDOWS_CMD = [
+  ["ver"],
+  ["hostname"],
+  ["whoami"],
+  ["date /t"],
+  ["time /t"],
+  ["systeminfo"],
+  ["set"],
+  ["path"],
+  ["chcp"],
+  ["driverquery /fo table"],
+  ["ipconfig"],
+  ["ipconfig /all"],
+  ["getmac"],
+  ["arp -a"],
+  ["netstat -e"],
+  ["netstat -s"],
+  ["netstat -n"],
+  ["netstat -r"],
+  ["route print"],
+  ["nslookup microsoft.com", WHY.net],
+  ["ping 1.1.1.1", WHY.net],
+  ["ping google.com", WHY.net],
+  ["tracert google.com", WHY.net],
+  ["pathping google.com", WHY.net],
+  ["ipconfig /displaydns"],
+  ["vol C:"],
+  ["fsutil volume diskfree C:"],
+  ["fsutil fsinfo volumeinfo C:"],
+  ["fsutil fsinfo drives"],
+  ["chkdsk C:", WHY.admin],
+  ["compact /q C:\\Windows"],
+  ["label C:", WHY.asks],
+  ["mountvol"],
+  ["subst"],
+  ["diskpart /?", WHY.disk],
+  ["tasklist"],
+  ["tasklist /svc"],
+  ["sc query"],
+  ["sc query type= service state= all"],
+  ["schtasks /query"],
+  ["schtasks /query /fo table"],
+  ["driverquery /fo list"],
+  ["tasklist /fo table"],
+  ["openfiles /query", WHY.admin],
+  ["doskey /history"],
+  ["wmic os get Caption,Version"],
+  ["wmic cpu get name"],
+  ["wmic computersystem get manufacturer,model"],
+  ["wmic bios get smbiosbiosversion"],
+  ["wmic memorychip get capacity,speed"],
+  ["wmic logicaldisk get caption,size,freespace"],
+  ["wmic process get name"],
+  ["wmic service get name,state"],
+  ["wmic startup get caption,command"],
+  ["wmic baseboard get product,manufacturer"],
+  ["powercfg /list"],
+  ["powercfg /getactivescheme"],
+  ["powercfg /a"],
+  ["powercfg /lastwake"],
+  ["powercfg /devicequery wake_armed"],
+  ["winsat cpu", WHY.heavy],
+  ["winsat mem", WHY.heavy],
+  ["winsat disk -drive C", WHY.heavy],
+  ["dir"],
+  ["dir /a"],
+  ["tree /a /f"],
+  ["where cmd"],
+  ["where powershell"],
+  ["assoc"],
+  ["ftype"],
+  ["whoami /all"],
+  ["gpresult /r"],
+  ["auditpol /get /category:*", WHY.admin],
+  ["bcdedit /enum", WHY.admin],
+  ["manage-bde -status", WHY.admin],
+  ["sfc /verifyonly", WHY.admin],
+  ["DISM /Online /Cleanup-Image /CheckHealth", WHY.admin],
+  ["wevtutil el"],
+  ["cls", WHY.screen],
+  ["help"],
+];
+// a chain of read-only commands in one line, as people paste them
+export const CMD_CHAIN = "ver & hostname & whoami & date /t & time /t & getmac & ipconfig & arp -a & netstat -e & netstat -s & route print & tasklist & sc query & powercfg /list & vol C: & fsutil volume diskfree C: & driverquery /fo table";
+const CMD_EXIT_OK = { help: [0, 1] }; // cmd's help ends with 1 even when it works
+const CMD_MAY_PRINT_NOTHING = new Set(["doskey /history", "subst"]);
+const NEEDS_ADMIN = /denied|administrator|privilege|elevat|zavrnjen|skrbni/i;
+
+// the rows of one cell that lists several commands
+export const cellCommands = (cell) => cell.split(/\s{2}(?:or|and)\s{2}/).map((c) => c.trim());
 
 // Large output: the same shape on both kinds of shell.
 const BIG = { sh: (n) => `seq 1 ${n}`, ps: (n) => `1..${n}` };
@@ -279,6 +433,14 @@ export async function runSelfTest(env, report) {
       ok(rows() === 0, "a search with no match should show no rows");
       env.closeDialog();
     });
+    await step("Dictionary", "Every listed Windows command is in the cmd column", async () => {
+      const have = new Set(COMMANDS.flatMap((r) => cellCommands(r[2])));
+      const missing = WINDOWS_CMD.map(([c]) => c).filter((c) => !have.has(c));
+      ok(!missing.length, `not in the dictionary: ${missing.join(", ")}`);
+      const danger = WINDOWS_CMD.filter(([c, why]) => !why && DANGEROUS.test(c)).map(([c]) => c);
+      ok(!danger.length && !DANGEROUS.test(CMD_CHAIN), `safety rule blocks: ${danger.join(", ") || "the chain"}`);
+      return `${WINDOWS_CMD.length} commands`;
+    });
     await step("Dictionary", "Every row has a test or a reason to skip it", async () => {
       const missing = COMMANDS.map((r) => r[0]).filter((t) => !(t in RUN) && !(t in SKIP));
       ok(!missing.length, `no decision for: ${missing.join(", ")}`);
@@ -400,6 +562,7 @@ export async function runSelfTest(env, report) {
       // every dictionary row that can be run safely, run here
       for (const row of COMMANDS) {
         const title = row[0];
+        if (CMD_ONLY.includes(title)) continue; // shown in the cmd group below
         if (title in SKIP) { results.push({ group: "Dictionary (run in the shell)", name: title, status: "skip", detail: SKIP[title], ms: 0 }); report(results.at(-1)); continue; }
         const spec = RUN[title];
         if (!spec) continue; // the "every row has a decision" step reports this
@@ -411,6 +574,27 @@ export async function runSelfTest(env, report) {
           ok(b.exit === 0, `exit ${b.exit} for: ${text.slice(0, 80)} -> ${out.trim().slice(0, 100)}`);
           if (spec.expect) ok(spec.expect.test(out), `output ${JSON.stringify(out.trim().slice(0, 100))} for: ${text.slice(0, 80)}`);
         });
+      }
+      // the Windows cmd column, through cmd.exe
+      const CMD_GROUP = "Windows cmd commands (run through cmd /c)";
+      if (S !== "ps") {
+        results.push({ group: CMD_GROUP, name: `${WINDOWS_CMD.length} commands`, status: "skip", detail: "Windows only", ms: 0 });
+        report(results.at(-1));
+      } else {
+        for (const [command, why] of [...WINDOWS_CMD, [CMD_CHAIN]]) {
+          if (why) { results.push({ group: CMD_GROUP, name: command, status: "skip", detail: why, ms: 0 }); report(results.at(-1)); continue; }
+          await step(CMD_GROUP, command === CMD_CHAIN ? "Read-only commands chained with &" : command, async () => {
+            if (shellDead || !dir) return { skip: "no sandbox folder" };
+            const call = `cmd /c '${command}'`;
+            const text = command.startsWith("wmic ") ? `if (Get-Command wmic -ErrorAction SilentlyContinue) { ${call} } else { 'NOT-INSTALLED' }` : call;
+            const { b, out } = await sh.run(text, 60000);
+            if (/^\s*NOT-INSTALLED\s*$/.test(out)) return { skip: "WMIC is not installed on this Windows" };
+            const fine = (CMD_EXIT_OK[command] ?? [0]).includes(b.exit);
+            if (!fine && NEEDS_ADMIN.test(out)) return { skip: "needs administrator rights here" };
+            ok(fine, `exit ${b.exit}: ${out.trim().slice(0, 100)}`);
+            if (!CMD_MAY_PRINT_NOTHING.has(command)) ok(out.trim(), "printed nothing");
+          });
+        }
       }
       if (!shellDead) {
         // large output and the viewer's backend on it

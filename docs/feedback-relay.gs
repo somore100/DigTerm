@@ -1,3 +1,7 @@
+// Digterm: https://github.com/somore100/DigTerm
+// SPDX-FileCopyrightText: 2027 somore100
+// SPDX-License-Identifier: MIT
+
 // Relay for feedback_kit. Deploy it under the Google account that should RECEIVE the reports
 // (support.somore100@gmail.com) so no password ever ships inside an app:
 //   1. script.google.com -> New project -> paste this file.

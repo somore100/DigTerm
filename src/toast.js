@@ -1,3 +1,7 @@
+// Digterm: https://github.com/somore100/DigTerm
+// SPDX-FileCopyrightText: 2027 somore100
+// SPDX-License-Identifier: MIT
+
 // A small gray note that appears at the bottom of the window and fades away by itself.
 import { loadMask } from "./mask.js";
 

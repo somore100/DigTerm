@@ -1,3 +1,9 @@
+/*
+ * Digterm: https://github.com/somore100/DigTerm
+ * SPDX-FileCopyrightText: 2027 somore100
+ * SPDX-License-Identifier: MIT
+ */
+
 /* Theme variables: dark is the default, [data-theme="light"] overrides them */
 :root {
   --bg: #111418; --bg2: #1a1f26; --bg3: #151a20; --bg-deep: #0e1013;

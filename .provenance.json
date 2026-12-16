@@ -1,0 +1,8 @@
+{
+  "project": "Digterm",
+  "author": "somore100",
+  "year": "2027",
+  "url": "https://github.com/somore100/DigTerm",
+  "license": "MIT",
+  "skipDirs": ["node_modules", "target", ".toolchain", ".git", "dist", "cache", "gen", ".pytest_cache", "public"]
+}

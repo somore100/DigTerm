@@ -1,3 +1,7 @@
+// Digterm: https://github.com/somore100/DigTerm
+// SPDX-FileCopyrightText: 2027 somore100
+// SPDX-License-Identifier: MIT
+
 // UI smoke test: runs the real src/main.js in a fake browser page (jsdom) with the Tauri and xterm.js
 // modules stubbed out. It catches crashes such as a missing function when a menu opens.
 // Usage: npm run test:ui
@@ -1053,7 +1057,7 @@ check(document.querySelectorAll(".tab-btn").length >= 2, "new tab shortcut opens
   globalThis.__fakeShell = (t) => {
     if (/^seq 1 (\d+)$/.test(t)) return { out: "", lines: Number(/(\d+)$/.exec(t)[1]) };
     if (/exit 3/.test(t)) return { out: "", exit: 3 };
-    if (/mktemp/.test(t)) return { out: "/tmp/dt-selftest-abc123\n" };
+    if (/mktemp|NewGuid/.test(t)) return { out: "/tmp/dt-selftest-abc123\n" };
     if (/rm -rf/.test(t)) return { out: "cleaned\n" };
     if (/^echo /.test(t)) return { out: `${t.replace(/^echo /, "").replace(/^'|'$/g, "")}\n` };
     return { out: "alpha\nbeta\n" };
@@ -1065,7 +1069,7 @@ check(document.querySelectorAll(".tab-btn").length >= 2, "new tab shortcut opens
   check(/done/.test(summary), `the self-test finishes: ${summary}`);
   if (process.env.ST_DEBUG) console.log([...st.querySelectorAll(".st-row")].map((r) => r.textContent).join("\n"));
   const rowFor = (re) => [...st.querySelectorAll(".st-row")].find((r) => re.test(r.textContent));
-  for (const re of [/Shell: A temporary terminal starts/, /Shell: A command makes a block/, /Shell: A failing command reports/, /Shell: Text with quotes/, /Shell: Several lines/, /Shell: Sandbox folder/, /Large output: 100,000 lines are captured/, /Shell: Cleanup of the sandbox/, /Dictionary: Every row has a task/, /Dictionary: The dialog shows every row/, /Dictionary: Every row has a test/, /Dialogs: Preferences opens/, /Dialogs: Linux \/ Windows commands opens/, /Dialogs: Menu opens/, /Compiled code/, /Clipboard/]) {
+  for (const re of [/Shell: A temporary terminal starts/, /Shell: A command makes a block/, /Shell: A failing command reports/, /Shell: Text with quotes/, /Shell: Several lines/, /Shell: Sandbox folder/, /Large output: 100,000 lines are captured/, /Shell: Cleanup of the sandbox/, /Dictionary: Every row has a task/, /Dictionary: The dialog shows every row/, /Dictionary: Every row has a test/, /Dictionary: Every listed Windows command/, /Dialogs: Preferences opens/, /Dialogs: Linux \/ Windows commands opens/, /Dialogs: Menu opens/, /Compiled code/, /Clipboard/]) {
     check(rowFor(re)?.classList.contains("st-pass"), `self-test step passes: ${re} -> ${rowFor(re)?.textContent}`);
   }
   check(st.querySelectorAll(".st-row").length > 25, "the self-test lists many steps");

@@ -1,3 +1,7 @@
+// Digterm: https://github.com/somore100/DigTerm
+// SPDX-FileCopyrightText: 2027 somore100
+// SPDX-License-Identifier: MIT
+
 // Compact view: shorter display text for noisy output. View-only; the saved output is never changed.
 const PATH_RE = /(?<![\w:/.~@-])(?:~|\.{1,2})?\/[\w.@+%~-]+(?:\/[\w.@+%~-]+)+/g;
 const MIN_PREFIX = 12; // folder prefixes shorter than this are not worth an alias

@@ -1,3 +1,7 @@
+// Digterm: https://github.com/somore100/DigTerm
+// SPDX-FileCopyrightText: 2027 somore100
+// SPDX-License-Identifier: MIT
+
 // "Did you mean": after a command fails as "not found", suggest a fix for its first word. Pure functions, no UI.
 // Only words we know are ever changed; anything unknown is left alone.
 import { COMMANDS } from "./cmddict.js";

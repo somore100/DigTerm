@@ -1,3 +1,7 @@
+// Digterm: https://github.com/somore100/DigTerm
+// SPDX-FileCopyrightText: 2027 somore100
+// SPDX-License-Identifier: MIT
+
 // Reusable "Leave feedback" form (same logic and payload as the feedback_kit used in the Python apps). It knows
 // nothing about the host app: pass the app name, version, the address, an optional relay endpoint and a few helpers
 // (see renderFeedbackForm). No credentials live here:

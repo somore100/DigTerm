@@ -1,3 +1,7 @@
+# Digterm: https://github.com/somore100/DigTerm
+# SPDX-FileCopyrightText: 2027 somore100
+# SPDX-License-Identifier: MIT
+
 name: Check
 
 # Safety net on every push and pull request: the UI smoke test (fast) and the Rust unit tests.
@@ -17,6 +21,8 @@ jobs:
       - run: npm ci
       - run: npm run test:ui
       - run: npm run test:mcp
+      - run: npm run test:provenance
+      - run: npm run provenance # every source file has its ownership header
 
   rust-tests:
     runs-on: ubuntu-22.04

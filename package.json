@@ -1,6 +1,10 @@
 {
   "name": "digterm",
   "private": true,
+  "author": "somore100",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/somore100/DigTerm.git" },
+  "homepage": "https://github.com/somore100/DigTerm",
   "version": "0.6.0",
   "type": "module",
   "scripts": {
@@ -9,6 +13,8 @@
     "tauri": "tauri",
     "test:ui": "node scripts/ui-smoke/run.mjs",
     "test:mcp": "node scripts/mcp/test.mjs",
+    "test:provenance": "node scripts/provenance.test.mjs",
+    "provenance": "node scripts/provenance.mjs check",
     "mcp": "node scripts/mcp/digterm-mcp.mjs"
   },
   "dependencies": {

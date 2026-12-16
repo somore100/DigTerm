@@ -1,3 +1,7 @@
+# Digterm: https://github.com/somore100/DigTerm
+# SPDX-FileCopyrightText: 2027 somore100
+# SPDX-License-Identifier: MIT
+
 # Digterm shell integration (PowerShell): marks prompt/command/output boundaries with OSC 133.
 # Every marker carries a secret that only this shell knows, so output from programs cannot fake a command boundary.
 # Sent to PowerShell as -EncodedCommand, so no script file is run and the execution policy does not matter.

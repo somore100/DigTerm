@@ -1,3 +1,7 @@
+// Digterm: https://github.com/somore100/DigTerm
+// SPDX-FileCopyrightText: 2027 somore100
+// SPDX-License-Identifier: MIT
+
 export const channels = (globalThis.__channels = []); // one per terminal, so tests can push output in
 export class Channel { constructor() { this.onmessage = null; channels.push(this); } }
 let n = 0;

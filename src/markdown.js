@@ -1,3 +1,7 @@
+// Digterm: https://github.com/somore100/DigTerm
+// SPDX-FileCopyrightText: 2027 somore100
+// SPDX-License-Identifier: MIT
+
 // Small Markdown renderer for the viewer's Formatted mode. It builds DOM nodes with textContent only (never innerHTML), so
 // nothing in the file can run script. Images are shown as their alt text (nothing is loaded from the internet) and links
 // carry no href: a click calls opts.openUrl, and only for http(s) addresses.

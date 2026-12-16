@@ -1,3 +1,7 @@
+// Digterm: https://github.com/somore100/DigTerm
+// SPDX-FileCopyrightText: 2027 somore100
+// SPDX-License-Identifier: MIT
+
 // Masking of sensitive details in copied text. Pure text-to-text; the saved output is never changed.
 // Off by default. Everything it hides is replaced by a label such as <ip-1>, and the same value always gets
 // the same label inside one piece of text, so a log stays readable ("<ip-1> connected, <ip-1> closed").

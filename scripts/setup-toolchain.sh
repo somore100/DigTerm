@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# Digterm: https://github.com/somore100/DigTerm
+# SPDX-FileCopyrightText: 2027 somore100
+# SPDX-License-Identifier: MIT
+
 # Installs Rust and Node.js into ./.toolchain (project-local, gitignored).
 # Usage: scripts/setup-toolchain.sh   then   source scripts/env.sh
 set -euo pipefail

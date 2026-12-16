@@ -1,3 +1,7 @@
+// Digterm: https://github.com/somore100/DigTerm
+// SPDX-FileCopyrightText: 2027 somore100
+// SPDX-License-Identifier: MIT
+
 // "Easy install": package names in an install command that is shown in the terminal output
 // (for example the hint `sudo dnf install htop`). Ctrl+click on a name types the command for that one package
 // into the prompt. It is never run for you: you read it and press Enter.

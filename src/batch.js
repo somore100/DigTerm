@@ -1,3 +1,7 @@
+// Digterm: https://github.com/somore100/DigTerm
+// SPDX-FileCopyrightText: 2027 somore100
+// SPDX-License-Identifier: MIT
+
 // "Run commands one by one": helpers for the queue (pure, no UI).
 
 // One command per line; blank lines and # comments are skipped.

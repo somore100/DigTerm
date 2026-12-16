@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+// Digterm: https://github.com/somore100/DigTerm
+// SPDX-FileCopyrightText: 2027 somore100
+// SPDX-License-Identifier: MIT
+
 // Digterm MCP server (read-only). Lets an AI client list, read and search the commands and output that
 // Digterm saved in its `runs/` folder. It never writes a file, never runs a command and never talks to the
 // network. Speaks MCP (JSON-RPC 2.0, one JSON message per line) over stdin/stdout. No dependencies.

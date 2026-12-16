@@ -1,3 +1,7 @@
+// Digterm: https://github.com/somore100/DigTerm
+// SPDX-FileCopyrightText: 2027 somore100
+// SPDX-License-Identifier: MIT
+
 export class Terminal {
   constructor(o) { this.options = { ...o }; this.rows = 24; this.cols = 80; this.buffer = { active: { length: 0, baseY: 0, get cursorY() { return globalThis.__cursorLine ?? 0; }, viewportY: 0, getLine: (y) => { const t = globalThis.__rows?.[y]; return t === undefined ? null : { isWrapped: false, getCell: (x) => (x < t.length ? { getWidth: () => 1, getChars: () => (t[x] === " " ? "" : t[x]) } : null) }; } } }; this.parser = { registerOscHandler(id, fn) { (globalThis.__osc ??= {})[id] = fn; } }; }
   registerMarker(off = 0) { return { line: (globalThis.__cursorLine ?? 0) + off, isDisposed: false }; }
