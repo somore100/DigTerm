@@ -28,8 +28,9 @@ digterm build.log
 some-command 2>&1 | digterm -
 ```
 
-> **Status:** early development (0.6). Linux is the primary platform. Windows and macOS builds are
-> produced by CI but are not finished yet (see [Platform support](#platform-support)). Not yet code-signed.
+> **Status:** early development. The latest release is 0.6.0; `main` has newer features (see [Roadmap](#roadmap)).
+> Linux is the primary platform. Windows and macOS builds are produced by CI but are largely untried
+> (see [Platform support](#platform-support)). Not yet code-signed.
 > What is stable, experimental and planned is listed under [Project status](#project-status).
 
 Documentation: [features](docs/features/) · [keyboard shortcuts](docs/keyboard-shortcuts.md) · [screenshots still to capture](docs/SCREENSHOTS.md)
@@ -57,6 +58,9 @@ Documentation: [features](docs/features/) · [keyboard shortcuts](docs/keyboard-
 - Reopens your tabs, splits and working directories on start (can be turned off).
 - Light, dark or follow-system theme, zoom, find in terminal, fullscreen.
 - Every shortcut can be rebound (Ctrl+Shift+?).
+- Drag tabs to reorder them. Closing a tab while a command runs asks first, and can keep it running in the background.
+- `color` and `prompt` as in Windows cmd (bash, zsh).
+- **Your own commands** (bash, zsh): in the command dictionary, define what a word the shell does not know should run.
 
 **Per-command output blocks**
 - Each command you run becomes a numbered entry in the Commands panel (1., 2., 3. …) showing the command, its line
@@ -216,39 +220,66 @@ The builds are not code-signed yet, so Windows SmartScreen and macOS Gatekeeper 
 
 ## Build from source
 
+Get the source first (`git clone https://github.com/somore100/DigTerm.git`, or *Code → Download ZIP* on GitHub).
+
+### Linux
+
 System packages on Fedora:
 
 ```bash
 sudo dnf install -y gcc gcc-c++ make pkgconf-pkg-config webkit2gtk4.1-devel openssl-devel libappindicator-gtk3-devel librsvg2-devel libxdo-devel file
 ```
 
+On Debian or Ubuntu use the equivalent `-dev` packages from the
+[Tauri prerequisites](https://v2.tauri.app/start/prerequisites/#linux).
+
 Rust and Node are installed into `./.toolchain` and never touch your home directory:
 
 ```bash
 scripts/setup-toolchain.sh
 source scripts/env.sh
-npm install
+npm ci
 npm run tauri dev                              # run with live reload
 npm run tauri build -- --bundles rpm,deb       # build Linux packages (in src-tauri/target/release/bundle/)
 ```
 
-On Debian or Ubuntu use the equivalent `-dev` packages from the
-[Tauri prerequisites](https://v2.tauri.app/start/prerequisites/#linux).
+### Windows
+
+Double-click `scripts\setup-windows.bat`, or run it from a terminal in the project folder:
+
+```bat
+scripts\setup-windows.bat
+```
+
+It uses `winget` to install what is missing (Node, Rust, the Microsoft C++ Build Tools; these go system-wide), asks you to
+accept their terms, then builds and runs the app. The first build takes a while. Add `test` to run the Rust tests, `build`
+to make an installer, or `setup` to install only. WebView2 is needed too; current Windows 10 and 11 already have it.
+
+### macOS
+
+```bash
+bash scripts/setup-mac.sh
+```
+
+It asks for Apple's command line tools if they are missing, puts Rust and Node into `./.toolchain`, then builds and runs
+the app. It takes the same `test`, `build` (a `.dmg`) and `setup` words.
+
+The Windows and macOS scripts are new and have not been tried on those systems yet.
 
 ## Platform support
 
 | Platform | State |
 |---|---|
-| Linux | Primary target. Full feature set, tested on Fedora. |
-| Windows | Builds. Starts PowerShell (7 if installed) with command blocks (written without being tried on Windows; Preferences can switch to `cmd.exe`, which has no command list), folder restore not implemented. |
-| macOS | Builds. Command blocks work with zsh; folder restore not implemented. |
+| Linux | Primary target. Full feature set, tested on Fedora and Pop!_OS. |
+| Windows | Builds. Starts PowerShell (7 if installed) with command blocks (written without being tried on Windows; Preferences can switch to `cmd.exe`, which has no command list). `color`, `prompt`, your own commands and folder restore are not implemented. |
+| macOS | Builds. Command blocks work with zsh; folder restore not implemented. Untried. |
 
 ## Roadmap
 
 Roughly in the order I plan to do them. Nothing here is promised, and the order may change.
 
 **Done since 0.6 (not yet released)**
-- Drag a tab sideways to reorder the tabs.
+- Drag a tab sideways to reorder the tabs; it follows the pointer and the others slide aside.
 - `color` and `prompt` as in Windows cmd (bash, zsh): `color 0a`, `prompt "hacker : XD"`.
 - Your own commands (bash, zsh): in the command dictionary, say that `main.py` means `python3 main.py`, or that `*.py` or a starter word like `py` stands for a longer command.
 - Closing a tab or terminal while a command runs asks first: stop it, or keep it running in the background (⏳ button in the tab bar; it says when it finishes). Preferences can turn the question off.
@@ -256,6 +287,10 @@ Roughly in the order I plan to do them. Nothing here is promised, and the order 
 - Output triggers can also mark the command in the Commands list and offer one of your colour buttons (asks before it runs anything).
 - Stronger secret hiding in copies and in the MCP server (more token types, cookies, `--password x`, `curl -u`, URLs with `key=`).
 - The viewer's line index uses half the memory (4 bytes a line instead of 8).
+- Windows: PowerShell starts with command blocks (not yet tried on Windows).
+- An in-app self-test (Menu → Help), and more in the command dictionary: loops and 80 more Windows `cmd` commands.
+- The queue box no longer covers output; terminal text no longer stays highlighted after a stray selection.
+- Setup scripts for Windows and macOS, and a Windows test build that can be run by hand on GitHub.
 
 **Done in 0.6**
 - The shell reports each command's text itself (`133;E`), so the Commands list shows names reliably; Copy works on very large output;
@@ -297,7 +332,7 @@ Roughly in the order I plan to do them. Nothing here is promised, and the order 
 - New Window.
 
 **Platforms**
-- PowerShell, cmd and fish integration, and remembering folders on Windows and macOS.
+- Trying PowerShell on real Windows; cmd and fish integration; remembering folders on Windows and macOS.
 - Code signing and automatic updates.
 
 **Maybe**
@@ -309,14 +344,14 @@ Roughly in the order I plan to do them. Nothing here is promised, and the order 
 | | |
 |---|---|
 | **Stable (works on Linux, tested on Fedora and Pop!_OS)** | tabs and panes, command blocks and the Commands panel, the viewer (search, folding, errors, compare, compact view), History, cleanup and compression, Ctrl+click and right-click on files and links, `digterm file` / `cmd \| digterm -` |
-| **Experimental** | Windows and macOS builds (untested), the Linux arm64 and Windows arm64 builds, running shells in their own systemd scope (Preferences, off by default; untested on real systems), Stop / Force kill for background tasks (Linux only), autocorrect, the colour buttons, output triggers |
+| **Experimental** | Windows and macOS builds and setup scripts (untried), PowerShell integration, the Linux arm64 and Windows arm64 builds, running shells in their own systemd scope (Preferences, off by default; untested on real systems), Stop / Force kill for background tasks (Linux only), autocorrect, the colour buttons, output triggers |
 | **Planned** | see the [Roadmap](#roadmap) |
 
-Known limits: the viewer's line index takes 8 bytes per line in memory (about 150 MB for a 1 GB log of ordinary lines; the index is
+Known limits: the viewer's line index takes 4 bytes per line in memory (8 for ranges over 4 GB; the index is
 built in pieces, so the output itself is not loaded), a single line longer than 8 MB is cut when shown, Copy refuses a command's output over 64 MB (copy a selection in the viewer instead), and the
 command text in the list comes from the shell itself (bash and zsh); where the shell cannot report it (other shells, or
 several commands pasted together) it is read back from the terminal's echo and can look odd after line editing. Windows and
-macOS are untested. Please report problems in the [issue tracker](https://github.com/somore100/DigTerm/issues).
+macOS are largely untested. Please report problems in the [issue tracker](https://github.com/somore100/DigTerm/issues).
 
 ## Built with
 

@@ -18,7 +18,7 @@ const LINE = (p) => ({ kind: "line", prefix: p });
 const STYLES = {
   ".js": LINE("//"), ".mjs": LINE("//"), ".cjs": LINE("//"), ".ts": LINE("//"), ".tsx": LINE("//"), ".gs": LINE("//"),
   ".rs": LINE("//"), ".kt": LINE("//"), ".cs": LINE("//"), ".java": LINE("//"), ".c": LINE("//"), ".cpp": LINE("//"), ".h": LINE("//"), ".go": LINE("//"), ".swift": LINE("//"),
-  ".py": LINE("#"), ".sh": LINE("#"), ".bash": LINE("#"), ".zsh": LINE("#"), ".ps1": LINE("#"), ".rb": LINE("#"), ".gd": LINE("#"), ".yml": LINE("#"), ".yaml": LINE("#"), ".toml": LINE("#"),
+  ".bat": LINE("::"), ".cmd": LINE("::"), ".py": LINE("#"), ".sh": LINE("#"), ".bash": LINE("#"), ".zsh": LINE("#"), ".ps1": LINE("#"), ".rb": LINE("#"), ".gd": LINE("#"), ".yml": LINE("#"), ".yaml": LINE("#"), ".toml": LINE("#"),
   ".css": { kind: "block", open: "/*", close: " */", prefix: " *" },
   ".html": { kind: "block", open: "<!--", close: "-->", prefix: " " },
 };
