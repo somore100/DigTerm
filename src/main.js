@@ -1337,7 +1337,8 @@ function closeTab(tab, force = false) {
 
 const tabTitle = (tab) => fmtPath(tab.panes[0]?.cwd, prefs.tabTitle);
 
-// Drag a tab sideways to move it. Pointer events rather than drag and drop: the web view keeps that for dropped files.
+// Drag a tab sideways to move it: it follows the pointer and the others slide out of its way, as in a browser.
+// Pointer events rather than drag and drop: the web view keeps that for dropped files.
 let tabDrag = null, tabDragged = false;
 function startTabDrag(e, el) {
   if (e.button !== 0 || e.target.closest("button")) return;
@@ -1348,32 +1349,59 @@ function startTabDrag(e, el) {
   window.addEventListener("pointercancel", endTabDrag);
 }
 function moveTabDrag(e) {
-  const d = tabDrag;
+  const d = tabDrag, host = $("tabs");
   if (!(e.buttons & 1)) return endTabDrag(); // released outside the window
-  if (!tabDragged && Math.abs(e.clientX - d.x) < 6) return; // still a click
-  tabDragged = true;
-  d.el.classList.add("dragging");
-  const host = $("tabs"), edge = host.getBoundingClientRect();
+  if (!tabDragged) {
+    if (Math.abs(e.clientX - d.x) < 6) return; // still a click
+    tabDragged = true;
+    // where every tab is when the drag starts; the buttons stay there in the page and are only shifted on screen
+    d.els = [...host.querySelectorAll(".tab-btn")];
+    d.rects = d.els.map((b) => b.getBoundingClientRect());
+    d.from = d.to = d.els.indexOf(d.el);
+    d.scroll = host.scrollLeft;
+    d.el.classList.add("dragging");
+    host.classList.add("sorting");
+  }
+  const edge = host.getBoundingClientRect();
   if (e.clientX < edge.left + 24) host.scrollLeft -= 12;
   else if (e.clientX > edge.right - 24) host.scrollLeft += 12;
-  const before = [...host.querySelectorAll(".tab-btn")].filter((b) => b !== d.el).find((b) => {
-    const r = b.getBoundingClientRect();
-    return e.clientX < r.left + r.width / 2;
-  }) ?? host.querySelector(".bg-chip");
-  if (d.el.nextElementSibling !== before) host.insertBefore(d.el, before);
+  const own = d.rects[d.from], first = d.rects[0], last = d.rects.at(-1);
+  const moved = e.clientX - d.x + (host.scrollLeft - d.scroll);
+  d.shift = Math.max(first.left - own.left, Math.min(moved, last.left + last.width - own.left - own.width));
+  const step = own.width + (d.rects.length > 1 ? d.rects[1].left - first.left - first.width : 0);
+  d.to = d.from;
+  d.els.forEach((b, i) => {
+    if (i === d.from) return;
+    const middle = d.rects[i].left + d.rects[i].width / 2;
+    let x = 0; // a neighbour steps aside once the dragged tab's leading edge passes its middle
+    if (i > d.from && own.left + own.width + d.shift > middle) { x = -step; d.to++; }
+    if (i < d.from && own.left + d.shift < middle) { x = step; d.to--; }
+    b.style.transform = x ? `translateX(${x}px)` : "";
+  });
+  d.el.style.transform = `translateX(${d.shift}px)`;
 }
 function endTabDrag() {
   window.removeEventListener("pointermove", moveTabDrag);
   window.removeEventListener("pointerup", endTabDrag);
   window.removeEventListener("pointercancel", endTabDrag);
-  tabDrag.el.classList.remove("dragging");
+  const d = tabDrag, host = $("tabs");
   tabDrag = null;
   if (!tabDragged) return;
-  const order = [...$("tabs").querySelectorAll(".tab-btn")].map((b) => b.tab).filter((t) => tabs.includes(t));
+  host.classList.remove("sorting");
+  const dropped = d.el.getBoundingClientRect().left;
+  const order = d.els.map((b) => b.tab).filter((t) => tabs.includes(t) && !t.bg);
+  const at = order.indexOf(d.el.tab);
+  if (at >= 0) order.splice(d.to, 0, ...order.splice(at, 1));
   let i = 0; // background tabs have no button and keep their place
   tabs.splice(0, tabs.length, ...tabs.map((t) => (t.bg ? t : order[i++] ?? t)));
   renderTabBar(true);
   persist();
+  const el = [...host.querySelectorAll(".tab-btn")].find((b) => b.tab === d.el.tab);
+  if (!el) return;
+  el.style.transform = `translateX(${dropped - el.getBoundingClientRect().left}px)`; // glide from where it was let go
+  void el.offsetWidth;
+  el.style.transition = "transform 0.15s ease";
+  el.style.transform = "";
 }
 
 let lastBar = "";

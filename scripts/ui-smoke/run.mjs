@@ -875,6 +875,7 @@ if (process.platform !== "win32") {
   const last = bar().at(-1);
   fire(last, "pointerdown", before.length * 100 - 50, 1);
   fire(win, "pointermove", 10, 1);
+  check(/translateX\(-/.test(last.style.transform) && /translateX\(\d/.test(bar()[0].style.transform), "the dragged tab follows the pointer and the others step aside");
   fire(win, "pointerup", 10, 0);
   const after = bar().map((b) => b.tab);
   check(after.length === before.length && after[0] === before.at(-1) && after[1] === before[0], "dragging the last tab to the front reorders the tabs");
