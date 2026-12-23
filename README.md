@@ -28,7 +28,7 @@ digterm build.log
 some-command 2>&1 | digterm -
 ```
 
-> **Status:** early development. The latest release is 0.6.0; `main` has newer features (see [Roadmap](#roadmap)).
+> **Status:** early development (0.7, a pre-release).
 > Linux is the primary platform. Windows and macOS builds are produced by CI but are largely untried
 > (see [Platform support](#platform-support)). Not yet code-signed.
 > What is stable, experimental and planned is listed under [Project status](#project-status).
@@ -278,7 +278,7 @@ The Windows and macOS scripts are new and have not been tried on those systems y
 
 Roughly in the order I plan to do them. Nothing here is promised, and the order may change.
 
-**Done since 0.6 (not yet released)**
+**Done in 0.7**
 - Drag a tab sideways to reorder the tabs; it follows the pointer and the others slide aside.
 - `color` and `prompt` as in Windows cmd (bash, zsh): `color 0a`, `prompt "hacker : XD"`.
 - Your own commands (bash, zsh): in the command dictionary, say that `main.py` means `python3 main.py`, or that `*.py` or a starter word like `py` stands for a longer command.
