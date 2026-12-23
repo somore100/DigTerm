@@ -1337,8 +1337,48 @@ function closeTab(tab, force = false) {
 
 const tabTitle = (tab) => fmtPath(tab.panes[0]?.cwd, prefs.tabTitle);
 
+// Drag a tab sideways to move it. Pointer events rather than drag and drop: the web view keeps that for dropped files.
+let tabDrag = null, tabDragged = false;
+function startTabDrag(e, el) {
+  if (e.button !== 0 || e.target.closest("button")) return;
+  tabDragged = false;
+  tabDrag = { el, x: e.clientX };
+  window.addEventListener("pointermove", moveTabDrag);
+  window.addEventListener("pointerup", endTabDrag);
+  window.addEventListener("pointercancel", endTabDrag);
+}
+function moveTabDrag(e) {
+  const d = tabDrag;
+  if (!(e.buttons & 1)) return endTabDrag(); // released outside the window
+  if (!tabDragged && Math.abs(e.clientX - d.x) < 6) return; // still a click
+  tabDragged = true;
+  d.el.classList.add("dragging");
+  const host = $("tabs"), edge = host.getBoundingClientRect();
+  if (e.clientX < edge.left + 24) host.scrollLeft -= 12;
+  else if (e.clientX > edge.right - 24) host.scrollLeft += 12;
+  const before = [...host.querySelectorAll(".tab-btn")].filter((b) => b !== d.el).find((b) => {
+    const r = b.getBoundingClientRect();
+    return e.clientX < r.left + r.width / 2;
+  }) ?? host.querySelector(".bg-chip");
+  if (d.el.nextElementSibling !== before) host.insertBefore(d.el, before);
+}
+function endTabDrag() {
+  window.removeEventListener("pointermove", moveTabDrag);
+  window.removeEventListener("pointerup", endTabDrag);
+  window.removeEventListener("pointercancel", endTabDrag);
+  tabDrag.el.classList.remove("dragging");
+  tabDrag = null;
+  if (!tabDragged) return;
+  const order = [...$("tabs").querySelectorAll(".tab-btn")].map((b) => b.tab).filter((t) => tabs.includes(t));
+  let i = 0; // background tabs have no button and keep their place
+  tabs.splice(0, tabs.length, ...tabs.map((t) => (t.bg ? t : order[i++] ?? t)));
+  renderTabBar(true);
+  persist();
+}
+
 let lastBar = "";
 function renderTabBar(force = false) {
+  if (tabDragged && tabDrag) return; // the buttons are being moved: draw again when the drag ends
   const sig = JSON.stringify(tabs.map((t) => [tabTitle(t), t === activeTab, t.panes.some((p) => p.alert), !!t.temp, !!t.bg, !!t.done]));
   if (!force && sig === lastBar) return;
   lastBar = sig;
@@ -1357,7 +1397,9 @@ function renderTabBar(force = false) {
     x.setAttribute("aria-label", `Close tab ${tabTitle(tab)}`);
     x.onclick = (e) => { e.stopPropagation(); closeTab(tab); };
     b.append(title, x);
-    b.onclick = () => selectTab(tab);
+    b.tab = tab;
+    b.onpointerdown = (e) => startTabDrag(e, b);
+    b.onclick = () => { if (!tabDragged) selectTab(tab); tabDragged = false; };
     b.onauxclick = (e) => { if (e.button === 1) closeTab(tab); };
     b.oncontextmenu = (e) => {
       e.preventDefault();

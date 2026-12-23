@@ -863,6 +863,26 @@ if (process.platform !== "win32") {
   await wait(50);
 }
 
+// drag a tab to another place
+{
+  const win = document.defaultView;
+  const bar = () => [...document.querySelectorAll("#tabs .tab-btn")];
+  chord("KeyT", "T", { ctrlKey: true, shiftKey: true });
+  await wait(40);
+  const before = bar().map((b) => b.tab);
+  bar().forEach((b) => { b.getBoundingClientRect = () => ({ left: bar().indexOf(b) * 100, width: 100 }); });
+  const fire = (target, type, x, buttons) => target.dispatchEvent(new win.MouseEvent(type, { bubbles: true, clientX: x, button: 0, buttons }));
+  const last = bar().at(-1);
+  fire(last, "pointerdown", before.length * 100 - 50, 1);
+  fire(win, "pointermove", 10, 1);
+  fire(win, "pointerup", 10, 0);
+  const after = bar().map((b) => b.tab);
+  check(after.length === before.length && after[0] === before.at(-1) && after[1] === before[0], "dragging the last tab to the front reorders the tabs");
+  last.click();
+  bar()[0].querySelector("button").click();
+  await wait(50);
+}
+
 // output triggers
 {
   const T = await import("../../src/triggers.js");

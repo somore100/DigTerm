@@ -248,6 +248,7 @@ On Debian or Ubuntu use the equivalent `-dev` packages from the
 Roughly in the order I plan to do them. Nothing here is promised, and the order may change.
 
 **Done since 0.6 (not yet released)**
+- Drag a tab sideways to reorder the tabs.
 - `color` and `prompt` as in Windows cmd (bash, zsh): `color 0a`, `prompt "hacker : XD"`.
 - Your own commands (bash, zsh): in the command dictionary, say that `main.py` means `python3 main.py`, or that `*.py` or a starter word like `py` stands for a longer command.
 - Closing a tab or terminal while a command runs asks first: stop it, or keep it running in the background (⏳ button in the tab bar; it says when it finishes). Preferences can turn the question off.
