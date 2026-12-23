@@ -546,6 +546,12 @@ export async function runSelfTest(env, report) {
           ok(b.command === text, `reported ${JSON.stringify(b.command)}`);
           ok(out.includes("héllo ✓"), `output was ${JSON.stringify(out.slice(0, 60))}`);
         });
+        await step("Shell", "UTF-8 letters such as ŠČŽ come out unchanged", async () => {
+          const letters = "ŠČŽ šćž đ";
+          const { b, out } = await sh.run(`echo '${letters}'`);
+          ok(out.includes(letters), `output was ${JSON.stringify(out.slice(0, 60))}`);
+          ok(b.command === `echo '${letters}'`, `reported ${JSON.stringify(b.command)}`);
+        });
         await step("Shell", "Several lines of output are counted", async () => {
           const { b } = await sh.run(S === "ps" ? "1..5" : "seq 1 5");
           ok(b.lines === 5, `${b.lines} lines instead of 5`);

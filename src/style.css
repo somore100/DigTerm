@@ -386,7 +386,7 @@ body.simple #blocks .pick { display: none !important; }
 #selftest .st-bar { display: flex; gap: 8px; margin-top: 4px; }
 #selftest .st-bar button { font: inherit; color: inherit; background: var(--btn); border: 1px solid var(--line2); border-radius: 6px; padding: 3px 12px; cursor: pointer; }
 #selftest .st-bar button:disabled { opacity: 0.4; cursor: default; }
-#selftest .st-summary { font-weight: 600; min-height: 18px; }
+#selftest .st-summary { font-weight: 600; min-height: 18px; user-select: text; -webkit-user-select: text; word-break: break-all; }
 #selftest .st-list { overflow-y: auto; font-family: monospace; font-size: 12px; border: 1px solid var(--line); border-radius: 6px; min-height: 120px; max-height: 50vh; }
 #selftest .st-row { padding: 2px 8px; white-space: pre-wrap; word-break: break-word; }
 #selftest .st-fail { color: var(--fail); background: #f001; }

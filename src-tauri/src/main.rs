@@ -1422,6 +1422,18 @@ fn save_commands(app: AppHandle, text: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// The last self-test report, in the app data folder. Returns where it was written.
+#[tauri::command]
+fn save_report(app: AppHandle, text: String) -> Result<String, String> {
+    let dir = data_dir(&app)?;
+    create_private_dir(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join("selftest-report.txt");
+    create_private(&path, false)
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 #[tauri::command]
 fn save_layout(app: AppHandle, json: String) -> Result<(), String> {
     let dir = data_dir(&app)?;
@@ -2852,7 +2864,7 @@ fn main() {
     }
     let app = tauri::Builder::default()
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![startup_open, pty_spawn, pty_write, pty_resize, pty_close, pty_cwd, pty_usage, log_error, read_crash_log, pty_kill, cache_size, path_info, open_path, open_url, open_mailto, system_info, clipboard_read, backend_selftest, read_text_file, write_text_file, session_len, analyze_extend, home_dir, save_commands, save_layout, load_layout, runs_usage, cleanup_runs, autoclean, autocompress, drop_empty_runs, is_isolated, open_isolated, clear_temp, list_archive, clear_unpacked, delete_runs, list_runs, scan_run, analyze_open_run, analyze_open_ranges, analyze_severity, read_block, analyze_open, analyze_close, analyze_open_text, analyze_open_file, analyze_lines, analyze_lengths, analyze_groups, analyze_patterns, analyze_pattern_lines, analyze_search])
+        .invoke_handler(tauri::generate_handler![startup_open, pty_spawn, pty_write, pty_resize, pty_close, pty_cwd, pty_usage, log_error, read_crash_log, pty_kill, cache_size, path_info, open_path, open_url, open_mailto, system_info, clipboard_read, backend_selftest, read_text_file, write_text_file, session_len, analyze_extend, home_dir, save_commands, save_report, save_layout, load_layout, runs_usage, cleanup_runs, autoclean, autocompress, drop_empty_runs, is_isolated, open_isolated, clear_temp, list_archive, clear_unpacked, delete_runs, list_runs, scan_run, analyze_open_run, analyze_open_ranges, analyze_severity, read_block, analyze_open, analyze_close, analyze_open_text, analyze_open_file, analyze_lines, analyze_lengths, analyze_groups, analyze_patterns, analyze_pattern_lines, analyze_search])
         .build(tauri::generate_context!())
         .expect("error while building Digterm");
     app.run(|app, event| {

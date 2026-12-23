@@ -2658,9 +2658,12 @@ function showSelfTest() {
       summary.textContent = text;
     }
     running = false; start.disabled = false; stop.disabled = true; copy.disabled = false;
+    // also written to a file at once, so the report is not lost if copying it goes wrong
+    invoke("save_report", { text }).then((path) => { if (path) summary.textContent += ` · report saved to ${path}`; })
+      .catch((e) => { summary.textContent += ` · report not saved: ${e}`; });
   };
   stop.onclick = () => { stopped = true; };
-  copy.onclick = () => copyLater(Promise.resolve(text)).then(() => toast("Report copied: paste it where you report the problem"), () => toast("Copy failed", 3000));
+  copy.onclick = () => navigator.clipboard.writeText(maskCopy(text)).then(() => toast("Report copied: paste it where you report the problem"), () => toast("Copy failed", 3000));
   start.focus();
 }
 
