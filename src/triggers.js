@@ -2,9 +2,10 @@
 // SPDX-FileCopyrightText: 2027 somore100
 // SPDX-License-Identifier: MIT
 
-// Output triggers ("when this text appears in the output, tell me"). Pure helpers, no UI. For now the only action is
-// to notify: a message, a mark on the tab, and a desktop notification if the system allows it. A trigger never runs a
-// command, because text printed by a program must not be able to start one.
+// Output triggers ("when this text appears in the output, tell me"). Pure helpers, no UI. Actions: notify (a message, a mark
+// on the tab, and a desktop notification if the system allows it), highlight the command in the Commands list, and offer a
+// saved button. A trigger never runs anything by itself: the button is only offered, and runs after the user says yes,
+// because text printed by a program must not be able to start a command.
 const KEY = "digterm.triggers";
 const MAX_LINE = 2000; // longer lines are cut before matching, so a pattern cannot stall the window
 const COOLDOWN_MS = 5000; // the same trigger fires at most this often per terminal
@@ -43,6 +44,9 @@ export function normalizeTrigger(t) {
     regex,
     caseless: t.caseless !== false,
     on: t.on !== false,
+    notify: t.notify !== false,
+    highlight: !!t.highlight,
+    button: typeof t.button === "string" ? t.button.slice(0, 80) : "", // id of a saved colour button to offer (asks first), "" = none
   };
 }
 

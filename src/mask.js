@@ -29,7 +29,7 @@ export function saveMask(m) {
 }
 
 const ID = String.raw`[A-Za-z0-9_.-]*`;
-const SECRET_KEY = String.raw`(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|authorization|credential)`;
+const SECRET_KEY = String.raw`(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|authorization|credential|account[_-]?key|client[_-]?secret|shared[_-]?access[_-]?key|session[_-]?key|signing[_-]?key|encryption[_-]?key|auth[_-]?token|refresh[_-]?token)`;
 
 export function maskText(text, o = MASK_DEFAULTS) {
   const labels = { ip: new Map(), email: new Map(), mac: new Map() };
@@ -49,6 +49,17 @@ export function maskText(text, o = MASK_DEFAULTS) {
     t = t.replace(/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, "<secret>");
     t = t.replace(/\bAKIA[0-9A-Z]{16}\b|\bxox[baprs]-[A-Za-z0-9-]{10,}\b|\bsk-[A-Za-z0-9_-]{20,}\b/g, "<secret>");
     t = t.replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, "<secret>"); // JWT
+    // more token shapes: Google, GitLab, npm, Stripe, Slack webhooks, Hugging Face, SendGrid, Anthropic/OpenAI style keys with dashes
+    t = t.replace(/\bAIza[0-9A-Za-z_-]{35}\b|\bglpat-[A-Za-z0-9_-]{20,}\b|\bnpm_[A-Za-z0-9]{36}\b|\b[rs]k_(?:live|test)_[A-Za-z0-9]{16,}\b|\bhf_[A-Za-z0-9]{30,}\b|\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b/g, "<secret>");
+    t = t.replace(/(hooks\.slack\.com\/services\/)[A-Za-z0-9\/]+/gi, "$1<secret>");
+    // headers that carry credentials: the whole value goes
+    t = t.replace(/^(\s*(?:Set-Cookie|Cookie|Proxy-Authorization|X-Api-Key|X-Auth-Token|X-Amz-Security-Token)\s*:\s*).+$/gim, "$1<secret>");
+    // command-line forms: --password hunter2, --token=abc, curl -u user:pass, mysql -phunter2
+    t = t.replace(/(\s--(?:password|passwd|pass|token|secret|api-?key|access-?key|client-secret|auth-token)(?:=|\s+))(?!-)("[^"]*"|'[^']*'|\S+)/gi, "$1<secret>");
+    t = t.replace(/(\bcurl\b[^\n]*?\s(?:-u|--user)\s+)("[^"]*"|'[^']*'|\S+)/gi, "$1<secret>");
+    t = t.replace(/(\bmysql\w*\b[^\n]*?\s-p)(?=\S)(\S+)/g, "$1<secret>");
+    // secrets in the query part of a URL
+    t = t.replace(/([?&](?:key|sig|signature|auth|code|session|sessionid|sid)=)[^&\s#]+/gi, "$1<secret>");
   }
   if (o.emails) t = t.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g, (m) => label("email", m));
   if (o.users) {

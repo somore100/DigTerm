@@ -41,9 +41,120 @@ const READ_BATCH: u64 = 32 << 20; // most bytes of lines read in one go
 const MAX_LINE: u64 = 8 << 20; // a longer single line is cut when read for the viewer
 const MAX_BLOCK_READ: u64 = 64 << 20; // `read_block` (Copy) refuses more than this
 
+/// Absolute file offset of each line start. Kept as 4-byte distances from the first line while they fit (half the memory of
+/// plain offsets: a 100-million-line output needs 400 MB instead of 800 MB), and as plain 8-byte offsets when a range is
+/// longer than 4 GB or its parts lie further apart than that. The offsets always grow from line to line.
+#[derive(Clone)]
+enum LineStarts {
+    Small { base: u64, v: Vec<u32> },
+    Big(Vec<u64>),
+}
+
+impl LineStarts {
+    fn new() -> Self {
+        LineStarts::Small { base: 0, v: Vec::new() }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            LineStarts::Small { v, .. } => v.len(),
+            LineStarts::Big(v) => v.len(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The offset of line `i` (panics when `i` is out of range, like indexing).
+    fn get(&self, i: usize) -> u64 {
+        match self {
+            LineStarts::Small { base, v } => *base + v[i] as u64,
+            LineStarts::Big(v) => v[i],
+        }
+    }
+
+    fn push(&mut self, p: u64) {
+        let big = match self {
+            LineStarts::Big(v) => {
+                v.push(p);
+                return;
+            }
+            LineStarts::Small { base, v } => {
+                if v.is_empty() {
+                    *base = p;
+                    v.push(0);
+                    return;
+                }
+                match p.checked_sub(*base).and_then(|d| u32::try_from(d).ok()) {
+                    Some(d) => {
+                        v.push(d);
+                        return;
+                    }
+                    None => {
+                        let mut big: Vec<u64> = v.iter().map(|&d| *base + d as u64).collect();
+                        big.push(p);
+                        big
+                    }
+                }
+            }
+        };
+        *self = LineStarts::Big(big);
+    }
+
+    /// Drops every line that starts at `end` or later.
+    fn keep_below(&mut self, end: u64) {
+        let (mut lo, mut hi) = (0, self.len());
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if self.get(mid) < end {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        match self {
+            LineStarts::Small { v, .. } => v.truncate(lo),
+            LineStarts::Big(v) => v.truncate(lo),
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = u64> + '_ {
+        (0..self.len()).map(move |i| self.get(i))
+    }
+}
+
+impl From<Vec<u64>> for LineStarts {
+    fn from(v: Vec<u64>) -> Self {
+        let mut s = LineStarts::new();
+        for p in v {
+            s.push(p);
+        }
+        s
+    }
+}
+
+impl PartialEq for LineStarts {
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && self.iter().eq(other.iter())
+    }
+}
+
+impl PartialEq<Vec<u64>> for LineStarts {
+    fn eq(&self, other: &Vec<u64>) -> bool {
+        self.len() == other.len() && self.iter().eq(other.iter().copied())
+    }
+}
+
+impl std::fmt::Debug for LineStarts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
 struct Analysis {
     path: PathBuf,
-    starts: Vec<u64>, // absolute file offset of each line start
+    starts: LineStarts, // absolute file offset of each line start
     end: u64,
     /// Absolute end of each line, only when the lines come from several separate ranges (gaps between them).
     ends: Option<Vec<u64>>,
@@ -53,7 +164,7 @@ impl Analysis {
     fn line_end(&self, i: usize) -> u64 {
         match &self.ends {
             Some(e) => e[i],
-            None if i + 1 < self.starts.len() => self.starts[i + 1],
+            None if i + 1 < self.starts.len() => self.starts.get(i + 1),
             None => self.end,
         }
     }
@@ -69,7 +180,7 @@ impl Analysis {
         let mut f = File::open(&self.path).map_err(|e| e.to_string())?;
         let mut i = from;
         while i < to {
-            let base = self.starts[i];
+            let base = self.starts.get(i);
             let mut j = i + 1;
             while j < to && self.line_end(j) - base <= READ_BATCH {
                 j += 1;
@@ -88,7 +199,7 @@ impl Analysis {
             let mut buf = vec![0u8; (stop - base) as usize];
             f.read_exact(&mut buf).map_err(|e| e.to_string())?;
             for k in i..j {
-                let s = (self.starts[k] - base) as usize;
+                let s = (self.starts.get(k) - base) as usize;
                 let mut e = (self.line_end(k) - base) as usize;
                 if e > s && buf[e - 1] == b'\n' {
                     e -= 1;
@@ -116,6 +227,8 @@ struct Block {
     ms: u64,
     /// The command line as the shell reported it (marker `133;E`); None: read it from the echo (`cmd_start..start`).
     command: Option<String>,
+    /// When the command started, in milliseconds since 1970; 0 = unknown (earlier sessions saved before this was recorded).
+    at: u64,
 }
 
 /// A command whose output has started but that has not finished yet (shown as "running" in the Commands list).
@@ -293,7 +406,7 @@ impl Scanner {
                         .and_then(|r| std::str::from_utf8(r).ok())
                         .and_then(|s| s.parse().ok());
                     let ms = self.t0.take().map_or(0, |t| t.elapsed().as_millis() as u64);
-                    emit(Block { session: 0, id, cmd_start, start, end: self.esc_pos, lines, exit, ms, command });
+                    emit(Block { session: 0, id, cmd_start, start, end: self.esc_pos, lines, exit, ms, command, at: 0 });
                 }
             }
             _ => {}
@@ -425,8 +538,8 @@ async fn backend_selftest(app: AppHandle) -> Vec<(String, bool, String)> {
         }
         fs::write(&p, &text).map_err(|e| e.to_string())?;
         let starts = index_file(&p, 0, text.len() as u64)?;
-        if starts.len() != 400_000 || starts[1] != 7 {
-            return Err(format!("{} lines, second starts at {}", starts.len(), starts.get(1).copied().unwrap_or(0)));
+        if starts.len() != 400_000 || starts.get(1) != 7 {
+            return Err(format!("{} lines, second starts at {}", starts.len(), if starts.len() > 1 { starts.get(1) } else { 0 }));
         }
         Ok(())
     })();
@@ -520,6 +633,7 @@ fn pty_spawn(
     let shell = if cfg!(windows) { windows_shell(shell.as_deref()) } else { std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into()) };
     let token = new_token();
     let mut cmd = shell_command(&shell, &shell_dir, &token, scope.unwrap_or(false))?;
+    cmd.env("DIGTERM_COMMANDS", data_dir.join("mycommands.tsv"));
     let start_dir = cwd.filter(|d| Path::new(d).is_dir()).or_else(home_dir);
     if let Some(dir) = start_dir {
         cmd.cwd(dir);
@@ -557,6 +671,7 @@ fn pty_spawn(
     );
 
     let path_for_end = path.clone();
+    let mut times = fs::OpenOptions::new().create(true).append(true).open(times_path(&path)).ok(); // start time of each command, for History
     std::thread::spawn(move || {
         let mut buf = [0u8; 16384];
         let mut offset: u64 = 0;
@@ -577,6 +692,11 @@ fn pty_spawn(
                     lines += chunk.iter().filter(|&&b| b == b'\n').count() as u64;
                     scanner.feed(chunk, offset, &mut |mut block| {
                         block.session = id;
+                        let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+                        block.at = now.saturating_sub(block.ms);
+                        if let Some(t) = times.as_mut() {
+                            let _ = writeln!(t, "{}\t{}", block.cmd_start, block.at);
+                        }
                         let _ = app.emit("pty-block", block);
                     });
                     // reported after any finished block of this chunk, so a command that started and ended inside
@@ -776,7 +896,7 @@ fn pty_close(state: State<'_, AppState>, id: u32) {
         let _ = session.killer.kill();
         if session.temp || run_is_empty(&session.run_path) {
             let _ = fs::remove_file(&session.run_path);
-            let _ = fs::remove_file(end_path(&session.run_path));
+            remove_sidecars(&session.run_path);
         }
     }
 }
@@ -789,7 +909,7 @@ async fn drop_empty_runs(app: AppHandle, state: State<'_, AppState>) -> Result<u
     let mut n = 0;
     for (p, _size, age) in run_files(&app)? {
         let plain = p.extension().map_or(false, |e| e == "raw");
-        if plain && age >= 600 && !live.contains(&p) && run_is_empty(&p) && fs::remove_file(&p).is_ok() && { let _ = fs::remove_file(end_path(&p)); true } {
+        if plain && age >= 600 && !live.contains(&p) && run_is_empty(&p) && fs::remove_file(&p).is_ok() && { remove_sidecars(&p); true } {
             n += 1;
         }
     }
@@ -1289,6 +1409,19 @@ async fn write_text_file(path: String, text: String, stamp: String) -> Result<St
     write_text_checked(Path::new(&path), &text, &stamp)
 }
 
+/// Your own commands ("name<TAB>command" lines), read by the shell integration when a command is not found.
+#[tauri::command]
+fn save_commands(app: AppHandle, text: String) -> Result<(), String> {
+    if text.len() > 256 * 1024 {
+        return Err("too many commands".into());
+    }
+    let dir = data_dir(&app)?;
+    create_private_dir(&dir).map_err(|e| e.to_string())?;
+    create_private(&dir.join("mycommands.tsv"), false)
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn save_layout(app: AppHandle, json: String) -> Result<(), String> {
     let dir = data_dir(&app)?;
@@ -1352,6 +1485,30 @@ fn end_path(run: &Path) -> PathBuf {
     run.with_file_name(format!("{stem}.end"))
 }
 
+/// Start times of the commands of a saved session: `run-*.times`, one line per command: `cmd_start<TAB>unix milliseconds`.
+fn times_path(run: &Path) -> PathBuf {
+    end_path(run).with_extension("times")
+}
+
+fn read_times(run: &Path) -> HashMap<u64, u64> {
+    let mut m = HashMap::new();
+    if let Ok(t) = fs::read_to_string(times_path(run)) {
+        for line in t.lines() {
+            let mut it = line.split('\t');
+            if let (Some(a), Some(b)) = (it.next().and_then(|x| x.parse().ok()), it.next().and_then(|x| x.parse().ok())) {
+                m.insert(a, b);
+            }
+        }
+    }
+    m
+}
+
+/// Deletes the small files kept next to a saved session (the end note and the start times).
+fn remove_sidecars(run: &Path) {
+    let _ = fs::remove_file(end_path(run));
+    let _ = fs::remove_file(times_path(run));
+}
+
 /// Short text for History when the shell did not end quietly: (summary, last output). None for a normal exit.
 fn read_end(run: &Path) -> Option<(String, String)> {
     let t = fs::read_to_string(end_path(run)).ok()?;
@@ -1409,7 +1566,7 @@ fn cleanup_runs(app: AppHandle, state: State<'_, AppState>, days: u64) -> Result
             continue;
         }
         if fs::remove_file(&path).is_ok() {
-            let _ = fs::remove_file(end_path(&path));
+            remove_sidecars(&path);
             n += 1;
             bytes += size;
         }
@@ -1454,7 +1611,7 @@ fn autoclean(app: AppHandle, state: State<'_, AppState>, older_secs: u64, max_by
     let (mut n, mut bytes) = (0u64, 0u64);
     for i in plan_cleanup(&info, older_secs, max_bytes, whole) {
         if fs::remove_file(&files[i].0).is_ok() {
-            let _ = fs::remove_file(end_path(&files[i].0));
+            remove_sidecars(&files[i].0);
             n += 1;
             bytes += files[i].1;
         }
@@ -1474,7 +1631,7 @@ fn delete_runs(app: AppHandle, state: State<'_, AppState>, names: Vec<String>) -
         }
         let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         if fs::remove_file(&path).is_ok() {
-            let _ = fs::remove_file(end_path(&path));
+            remove_sidecars(&path);
             n += 1;
             bytes += size;
         }
@@ -1662,6 +1819,7 @@ async fn autocompress(app: AppHandle, state: State<'_, AppState>, older_secs: u6
 #[tauri::command]
 async fn scan_run(app: AppHandle, name: String) -> Result<Vec<(Block, String)>, String> {
     let path = plain_run_path(&app, &name)?;
+    let times = read_times(&data_dir(&app)?.join("runs").join(&name));
     let mut f = File::open(&path).map_err(|e| e.to_string())?;
     let mut scanner = Scanner::new();
     let mut blocks = Vec::new();
@@ -1676,7 +1834,8 @@ async fn scan_run(app: AppHandle, name: String) -> Result<Vec<(Block, String)>, 
         offset += n as u64;
     }
     let mut out = Vec::with_capacity(blocks.len());
-    for b in blocks {
+    for mut b in blocks {
+        b.at = times.get(&b.cmd_start).copied().unwrap_or(0);
         if let Some(c) = b.command.clone() {
             out.push((b, c));
             continue;
@@ -1765,9 +1924,9 @@ fn each_newline(f: &mut File, from: u64, to: u64, mut on_nl: impl FnMut(u64)) ->
 }
 
 /// Line-start offsets of the byte range `start..end` of a file.
-fn index_file(path: &Path, start: u64, end: u64) -> Result<Vec<u64>, String> {
+fn index_file(path: &Path, start: u64, end: u64) -> Result<LineStarts, String> {
     let mut f = File::open(path).map_err(|e| e.to_string())?;
-    let mut starts = Vec::new();
+    let mut starts = LineStarts::new();
     if end > start {
         starts.push(start);
         each_newline(&mut f, start, end, |p| {
@@ -1804,7 +1963,7 @@ fn extend_analysis(old: &Analysis, end: u64) -> Result<Analysis, String> {
     }
     let mut starts = old.starts.clone();
     if end < old.end {
-        starts.retain(|&s| s < end);
+        starts.keep_below(end);
     } else if end > old.end {
         let mut f = File::open(&old.path).map_err(|e| e.to_string())?;
         // the byte before the old end tells whether the last line was complete; if not, the new bytes continue it
@@ -1846,16 +2005,16 @@ async fn analyze_extend(state: State<'_, AppState>, end: u64, view: Option<u32>)
 #[tauri::command]
 async fn analyze_open_ranges(state: State<'_, AppState>, session: u32, ranges: Vec<(u64, u64)>, view: Option<u32>) -> Result<u64, String> {
     let path = session_path(&state, session)?;
-    let mut starts = Vec::new();
+    let mut starts = LineStarts::new();
     let mut ends = Vec::new();
     for &(from, to) in &ranges {
         if to < from {
             return Err("bad range".into());
         }
         let seg = index_file(&path, from, to)?;
-        for (i, &st) in seg.iter().enumerate() {
-            starts.push(st);
-            ends.push(seg.get(i + 1).copied().unwrap_or(to));
+        for i in 0..seg.len() {
+            starts.push(seg.get(i));
+            ends.push(if i + 1 < seg.len() { seg.get(i + 1) } else { to });
         }
     }
     let n = starts.len() as u64;
@@ -2693,7 +2852,7 @@ fn main() {
     }
     let app = tauri::Builder::default()
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![startup_open, pty_spawn, pty_write, pty_resize, pty_close, pty_cwd, pty_usage, log_error, read_crash_log, pty_kill, cache_size, path_info, open_path, open_url, open_mailto, system_info, clipboard_read, backend_selftest, read_text_file, write_text_file, session_len, analyze_extend, home_dir, save_layout, load_layout, runs_usage, cleanup_runs, autoclean, autocompress, drop_empty_runs, is_isolated, open_isolated, clear_temp, list_archive, clear_unpacked, delete_runs, list_runs, scan_run, analyze_open_run, analyze_open_ranges, analyze_severity, read_block, analyze_open, analyze_close, analyze_open_text, analyze_open_file, analyze_lines, analyze_lengths, analyze_groups, analyze_patterns, analyze_pattern_lines, analyze_search])
+        .invoke_handler(tauri::generate_handler![startup_open, pty_spawn, pty_write, pty_resize, pty_close, pty_cwd, pty_usage, log_error, read_crash_log, pty_kill, cache_size, path_info, open_path, open_url, open_mailto, system_info, clipboard_read, backend_selftest, read_text_file, write_text_file, session_len, analyze_extend, home_dir, save_commands, save_layout, load_layout, runs_usage, cleanup_runs, autoclean, autocompress, drop_empty_runs, is_isolated, open_isolated, clear_temp, list_archive, clear_unpacked, delete_runs, list_runs, scan_run, analyze_open_run, analyze_open_ranges, analyze_severity, read_block, analyze_open, analyze_close, analyze_open_text, analyze_open_file, analyze_lines, analyze_lengths, analyze_groups, analyze_patterns, analyze_pattern_lines, analyze_search])
         .build(tauri::generate_context!())
         .expect("error while building Digterm");
     app.run(|app, event| {
@@ -3162,10 +3321,10 @@ mod tests {
         assert_eq!(cut.read(0, 9).unwrap(), vec!["a", "bc", "d"]);
         assert_eq!(cut.starts, index_file(&path, 0, 7).unwrap());
         // nothing in the file yet, then some output
-        let empty = Analysis { path: path.clone(), starts: Vec::new(), end: 0, ends: None };
+        let empty = Analysis { path: path.clone(), starts: LineStarts::new(), end: 0, ends: None };
         assert_eq!(extend_analysis(&empty, 3).unwrap().read(0, 9).unwrap(), vec!["a", "b"]);
         // views made of several ranges cannot follow
-        let gapped = Analysis { path: path.clone(), starts: vec![0], end: 2, ends: Some(vec![2]) };
+        let gapped = Analysis { path: path.clone(), starts: vec![0].into(), end: 2, ends: Some(vec![2]) };
         assert!(extend_analysis(&gapped, 5).is_err());
         let _ = fs::remove_file(&path);
     }
@@ -3262,8 +3421,8 @@ mod tests {
         fs::write(&p, &text).unwrap();
         let starts = index_file(&p, 0, text.len() as u64).unwrap();
         assert_eq!(starts.len(), 400_000);
-        assert_eq!(starts[1], 7);
-        assert_eq!(*starts.last().unwrap(), (text.len() - "line 399999\n".len()) as u64);
+        assert_eq!(starts.get(1), 7);
+        assert_eq!(starts.get(starts.len() - 1), (text.len() - "line 399999\n".len()) as u64);
         // a range that ends without a newline, and one that ends right after one
         assert_eq!(index_file(&p, 0, 10).unwrap(), vec![0, 7]);
         assert_eq!(index_file(&p, 0, 7).unwrap(), vec![0]);
@@ -3285,7 +3444,7 @@ mod tests {
     fn analysis_reads_lines_from_separate_ranges() {
         // "AAA\n" and "BBB\n" with a prompt and typed command between them that must not appear
         with_analysis("AAA\n$ ls\nBBB\n", |a| {
-            let gapped = Analysis { path: a.path.clone(), starts: vec![0, 9], end: 13, ends: Some(vec![4, 13]) };
+            let gapped = Analysis { path: a.path.clone(), starts: vec![0, 9].into(), end: 13, ends: Some(vec![4, 13]) };
             assert_eq!(gapped.read(0, 2).unwrap(), vec!["AAA", "BBB"]);
             assert_eq!(gapped.read(1, 2).unwrap(), vec!["BBB"]);
         });
@@ -3365,5 +3524,45 @@ mod tests {
         for name in ["notes.txt", "photo.png", "dir", "Makefile", "report.pdf", "log.raw"] {
             assert!(!is_runnable(Path::new(name)), "{name}");
         }
+    }
+
+    #[test]
+    fn line_starts_stay_correct_across_the_4_gb_switch() {
+        let mut s = LineStarts::new();
+        assert!(s.is_empty());
+        for p in [100u64, 107, 4_000_000_000, 4_294_967_395] {
+            s.push(p); // the last one is exactly 4 GB after the first: still small
+        }
+        assert!(matches!(s, LineStarts::Small { .. }));
+        s.push(4_294_967_396); // one more byte than a 4-byte distance holds: switches to plain offsets
+        assert!(matches!(s, LineStarts::Big(_)));
+        assert_eq!(s, vec![100, 107, 4_000_000_000, 4_294_967_395, 4_294_967_396]);
+        s.keep_below(4_000_000_000);
+        assert_eq!(s, vec![100, 107]);
+        s.keep_below(0);
+        assert_eq!(s.len(), 0);
+        let mut t: LineStarts = vec![5, 9, 20].into();
+        t.keep_below(20);
+        assert_eq!(t, vec![5, 9]);
+        t.push(30);
+        assert_eq!((t.get(0), t.get(2)), (5, 30));
+        assert_eq!(t.iter().collect::<Vec<_>>(), vec![5, 9, 30]);
+    }
+
+    #[test]
+    fn start_times_are_read_back_and_removed_with_the_run() {
+        let dir = std::env::temp_dir().join(format!("dt-times-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let run = dir.join("run-5-1.raw");
+        assert_eq!(times_path(&run).file_name().unwrap(), "run-5-1.times");
+        assert_eq!(times_path(&dir.join("run-5-1.raw.gz")), times_path(&run), "a packed run keeps the same times file");
+        fs::write(times_path(&run), "10\t1700000000000\nbad line\n99\t1700000001000\n").unwrap();
+        let m = read_times(&run);
+        assert_eq!(m.get(&10), Some(&1_700_000_000_000));
+        assert_eq!(m.get(&99), Some(&1_700_000_001_000));
+        assert_eq!(m.len(), 2);
+        remove_sidecars(&run);
+        assert!(read_times(&run).is_empty() && !times_path(&run).exists());
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

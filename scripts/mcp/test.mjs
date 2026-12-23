@@ -83,21 +83,41 @@ console.log("mcp: all checks passed");
 // redaction corpus: every one of these must be hidden
 {
   const { redact } = await import("./digterm-mcp.mjs");
+  // [text, the part that must not survive, name]
   const secrets = [
-    ["ghp_" + "a".repeat(30), "GitHub token"],
-    ["AKIA" + "ABCDEFGHIJKLMNOP", "AWS key id"],
-    ["sk-" + "b".repeat(30), "API key"],
-    ["eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop", "JWT"],
-    ["https://bob:hunter2pass@example.test/x", "URL credentials"],
-    ["Authorization: Basic dXNlcjpwYXNzd29yZA==", "Basic auth"],
-    ['{"password": "hunter2pass"}', "JSON password"],
-    ["API_KEY=zzz999secretvalue", "env style key"],
-    ["token: abcdef123456", "token line"],
+    ["ghp_" + "a".repeat(30), "ghp_" + "a".repeat(30), "GitHub token"],
+    ["AKIA" + "ABCDEFGHIJKLMNOP", "AKIAABCDEFGHIJKLMNOP", "AWS key id"],
+    ["sk-" + "b".repeat(30), "b".repeat(30), "API key"],
+    ["sk-ant-api03-" + "c".repeat(30), "c".repeat(30), "key with dashes"],
+    ["eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop", "eyJzdWIiOiIxMjM0NTY3ODkwIn0", "JWT"],
+    ["https://bob:hunter2pass@example.test/x", "hunter2pass", "URL credentials"],
+    ["Authorization: Basic dXNlcjpwYXNzd29yZA==", "dXNlcjpwYXNzd29yZA", "Basic auth"],
+    ['{"password": "hunter2pass"}', "hunter2pass", "JSON password"],
+    ["API_KEY=zzz999secretvalue", "zzz999secretvalue", "env style key"],
+    ["token: abcdef123456", "abcdef123456", "token line"],
+    ["AIza" + "d".repeat(35), "d".repeat(35), "Google key"],
+    ["glpat-" + "e".repeat(24), "e".repeat(24), "GitLab token"],
+    ["npm_" + "f".repeat(36), "f".repeat(36), "npm token"],
+    ["sk_live_" + "g".repeat(24), "g".repeat(24), "Stripe key"],
+    ["POST https://hooks.slack.com/services/T0001/B0002/XXXXsecretXXXX", "XXXXsecretXXXX", "Slack webhook"],
+    ["Cookie: session=abc123cookievalue; theme=dark", "abc123cookievalue", "Cookie header"],
+    ["Set-Cookie: sid=zz99cookiesecret; Path=/", "zz99cookiesecret", "Set-Cookie header"],
+    ["mytool --password hunter2pass --verbose", "hunter2pass", "--password value"],
+    ["mytool --token=tok123456789 run", "tok123456789", "--token=value"],
+    ["curl -u admin:s3cretpw https://example.test", "s3cretpw", "curl -u"],
+    ["mysql -u root -pdbpass123 mydb", "dbpass123", "mysql -p"],
+    ["GET https://api.example.test/v1?name=a&key=urlkey98765&x=1", "urlkey98765", "key in a URL"],
+    ["AccountKey=azureaccountkey123456==;EndpointSuffix=core", "azureaccountkey123456", "Azure connection string"],
+    ["client_secret: clientsecret0001", "clientsecret0001", "client_secret"],
+    ["-----BEGIN RSA PRIVATE KEY-----\nMIIEabc123privatekeybody\n-----END RSA PRIVATE KEY-----", "privatekeybody", "private key"],
   ];
-  for (const [text, name] of secrets) {
+  for (const [text, needle, name] of secrets) {
     const out = redact(`line before\n${text}\nline after`);
-    const leaked = ["hunter2pass", "ghp_" + "a".repeat(30), "AKIAABCDEFGHIJKLMNOP", "dXNlcjpwYXNzd29yZA", "zzz999secretvalue", "abcdef123456", "eyJzdWIiOiIxMjM0NTY3ODkwIn0"].some((x) => out.includes(x));
-    assert.ok(!leaked, `redaction: ${name} must be hidden, got: ${out}`);
+    assert.ok(!out.includes(needle), `redaction: ${name} must be hidden, got: ${out}`);
+    assert.match(out, /line before[\s\S]*line after/, `redaction: ${name} must keep the lines around it`);
+  }
+  for (const ok of ["nothing secret here, build ok", "ssh -p 22 host", "ps -u root", "docker run -u 1000:1000 img", "GET /v1?page=2&limit=5", "author: alice", "see keyboard shortcuts"]) {
+    assert.equal(redact(ok), ok, `ordinary text must not change: ${ok}`);
   }
   assert.match(redact("nothing secret here, build ok"), /nothing secret here/, "ordinary text is kept");
   console.log("mcp: redaction corpus passed");

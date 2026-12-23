@@ -8,7 +8,7 @@ let n = 0;
 export const calls = (globalThis.__calls = []); // every invoke, so tests can check what the UI asked the backend to do
 export async function invoke(cmd, args) {
   calls.push([cmd, args]);
-  if (cmd === "pty_spawn") { n++; return { id: n, run_file: `/tmp/run${n}` }; }
+  if (cmd === "pty_spawn") { n++; globalThis.__lastSpawnId = n; return { id: n, run_file: `/tmp/run${n}` }; }
   if (cmd === "home_dir" || cmd === "pty_cwd") return "/home/user";
   if (cmd === "path_info") return args.names.map((name) => ({ kind: name === "docs" || name === "." ? "dir" : "text", path: `/home/user/${name}`, safe: !/^unsafe/.test(name) }));
   if (cmd.startsWith("analyze_open")) return 10; // a viewer with ten lines

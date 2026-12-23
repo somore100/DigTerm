@@ -72,7 +72,7 @@ Documentation: [features](docs/features/) · [keyboard shortcuts](docs/keyboard-
   copy their command lists or delete them. Automatic cleanup (Preferences, off by default): delete output older than
   N minutes/hours/days/months/years, and/or keep it under a size limit (delete the oldest until it fits, or all closed
   output). Old output can instead be **compressed** (gzip, usually about 10 times smaller) by the same kind of rules; it stays
-  in the history and is unpacked when you open it. Open terminals are never touched.
+  in the history and is unpacked when you open it. Open terminals are never touched. Commands show the time they started.
 
 **Workflow helpers** (all optional; the ones that change behaviour are off by default)
 - **Autocorrect** (Preferences, off by default): after "command not found", offer a fix for typos (`gti` → `git`) or
@@ -166,7 +166,7 @@ node scripts/mcp/digterm-mcp.mjs
 Add it to your client, for example Claude Code: `claude mcp add digterm -- node /path/to/DigTerm/scripts/mcp/digterm-mcp.mjs`.
 Tools: `list_runs`, `list_commands`, `read_output`, `search`. Things to know:
 
-- Saved output can contain secrets. The server hides common ones (private keys, tokens, `password=...`) but this is
+- Saved output can contain secrets. The server hides common ones (private keys, tokens, cookies, `password=...`, `--password x`, `curl -u`) but this is
   best effort. Set `DIGTERM_MCP_REDACT=0` to turn it off, `DIGTERM_DATA=<folder>` to point at another data folder.
 - Output is wrapped with a note that it is data, but a model can still be fooled by text inside it. Only connect
   assistants you trust with what is in your history.
@@ -247,6 +247,15 @@ On Debian or Ubuntu use the equivalent `-dev` packages from the
 
 Roughly in the order I plan to do them. Nothing here is promised, and the order may change.
 
+**Done since 0.6 (not yet released)**
+- `color` and `prompt` as in Windows cmd (bash, zsh): `color 0a`, `prompt "hacker : XD"`.
+- Your own commands (bash, zsh): in the command dictionary, say that `main.py` means `python3 main.py`, or that `*.py` or a starter word like `py` stands for a longer command.
+- Closing a tab or terminal while a command runs asks first: stop it, or keep it running in the background (⏳ button in the tab bar; it says when it finishes). Preferences can turn the question off.
+- History shows when each command started (for sessions recorded from now on).
+- Output triggers can also mark the command in the Commands list and offer one of your colour buttons (asks before it runs anything).
+- Stronger secret hiding in copies and in the MCP server (more token types, cookies, `--password x`, `curl -u`, URLs with `key=`).
+- The viewer's line index uses half the memory (4 bytes a line instead of 8).
+
 **Done in 0.6**
 - The shell reports each command's text itself (`133;E`), so the Commands list shows names reliably; Copy works on very large output;
   Simple mode (fewer buttons), asked once on first launch; a bar when older lines were dropped from the terminal, with *Open full output*;
@@ -282,7 +291,6 @@ Roughly in the order I plan to do them. Nothing here is promised, and the order 
 - Step through a pattern's lines with ▲ ▼ buttons, and group by words and ids as well as numbers.
 
 **Then**
-- Output triggers: more actions beyond notify (highlight the command; run a saved button after confirmation).
 - Ctrl+click on `file:line` in the output to open it at that line.
 - Diagnostic command presets: seven read-only checks are in the menu ("Presets"). Still to come: editing them, and checks that need elevated privileges (with a clear explanation first).
 - New Window.

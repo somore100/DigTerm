@@ -23,6 +23,7 @@ import { runSelfTest } from "./selftest.js";
 import { parseLines, startDelayMs } from "./batch.js";
 import { suggest, LEVELS } from "./suggest.js";
 import { COLUMNS, searchCommands } from "./cmddict.js";
+import { commandsFile, loadCommands, normalizeCommand, saveCommands } from "./mycommands.js";
 import { toast, copiedToast } from "./toast.js";
 import { showContextMenu } from "./ctxmenu.js";
 import { renderFeedbackForm } from "./feedback.js";
@@ -59,6 +60,7 @@ const PREF_DEFAULTS = {
   copyMode: "output", // output | command
   splitByEntry: true, // Analyze opens one command (true) or the whole run (false)
   winShell: "powershell", // Windows: "powershell" (ls works, command blocks) or "cmd" (the command prompt)
+  closeAsk: true, // closing a tab or pane while a command runs asks first: stop it, or keep it running in the background
   ownScope: false, // Linux: each new terminal's shell runs in its own systemd scope, so the system's memory killer can stop it without stopping Digterm
   pkgClick: true, // right Ctrl+click a package name in an install command types that command (you press Enter)
   folderLinks: true, // Ctrl+click a folder name in the output to cd into it
@@ -417,12 +419,44 @@ class Pane {
 
   triggerFired({ trigger, line }) {
     const away = document.hidden || activeTab !== this.tab;
-    toast(`Trigger "${trigger.text}": ${line}`, 6000);
-    if (away) {
-      this.alert = true;
-      renderTabBar();
-      try { if (document.hidden && Notification.permission === "granted") new Notification("Digterm", { body: `"${trigger.text}": ${line}` }); } catch {}
+    if (trigger.notify !== false) {
+      toast(`Trigger "${trigger.text}": ${line}`, 6000);
+      if (away) {
+        this.alert = true;
+        renderTabBar();
+        try { if (document.hidden && Notification.permission === "granted") new Notification("Digterm", { body: `"${trigger.text}": ${line}` }); } catch {}
+      }
     }
+    if (trigger.highlight && this.running) { // marks the command in the Commands list, now and after it has finished
+      (this.hits ??= new Map()).set(this.running.id, `Trigger "${trigger.text}": ${line}`);
+      this.running.li.classList.add("trig-hit");
+      this.running.li.title = this.hits.get(this.running.id);
+    }
+    if (trigger.button) this.offerButton(trigger, line);
+  }
+
+  // A trigger may offer one of the saved buttons. Nothing happens until the user clicks Run; a button for this terminal waits for the running command to end.
+  offerButton(trigger, line) {
+    const l = launchers.find((x) => x.id === trigger.button);
+    if (!l || !$("dialog-host").hidden) return; // a missing button, or another dialog is open: do not interrupt
+    openDialog("A trigger offers a button", (body) => {
+      const text = Object.assign(document.createElement("div"), { className: "note" });
+      text.style.whiteSpace = "pre-wrap";
+      text.textContent = `Trigger "${trigger.text}" matched:\n${line}\n\nRun the button "${l.name}"?\n${parseLines(l.commands).join("\n")}${l.where === "current" ? "\n\n(It runs in this terminal after the current command ends.)" : ""}`;
+      const row = Object.assign(document.createElement("div"), { className: "bg-actions" });
+      const run = Object.assign(document.createElement("button"), { textContent: "Run it", className: "linkbtn" });
+      run.onclick = () => {
+        closeDialog();
+        const lines = parseLines(l.commands);
+        if (l.where !== "current") return runLauncher(l);
+        if (lines.some((x) => inputParts(x, IS_WIN).length > 1)) return toast("That button asks for input: run it yourself from the button strip", 5000);
+        this.enqueue(l.cwd ? [`cd ${IS_WIN ? `"${l.cwd}"` : `-- ${shellQuote(l.cwd)}`}`, ...lines] : lines, true);
+      };
+      const no = Object.assign(document.createElement("button"), { textContent: "No" });
+      no.onclick = closeDialog;
+      row.append(run, no);
+      body.append(text, row);
+    });
   }
 
   async start() {
@@ -740,7 +774,7 @@ class Pane {
       memTimer = setInterval(pollMem, 2000);
       if (this.running) this.running.memTimer = memTimer;
     };
-    this.running = { li, id: b.id, timer: setInterval(tick, 200), reveal: setTimeout(() => { li.hidden = false; }, 400), bg: setTimeout(toBackground, BG_AFTER_MS) };
+    this.running = { li, cmdEl: cmdText, id: b.id, timer: setInterval(tick, 200), reveal: setTimeout(() => { li.hidden = false; }, 400), bg: setTimeout(toBackground, BG_AFTER_MS) };
     if (prefs.newestBottom) scrollBlocksToEnd();
   }
 
@@ -764,7 +798,7 @@ class Pane {
     cancel.textContent = "Cancel";
     cancel.onclick = () => this.cancelQueue("Queue cancelled");
     q.bar.append(q.label, cancel);
-    this.el.append(q.bar);
+    this.placeQueueBar();
     if (waiting) { // a command is running: the first queued command is sent when it finishes (queueAfter)
       q.started = true;
       q.label.textContent = `Waiting: ${lines.length} queued`;
@@ -790,6 +824,7 @@ class Pane {
       q.lines.push(...lines);
       q.label.textContent = q.started && q.sent ? `Running ${q.sent} of ${q.lines.length}` : `Waiting: ${q.lines.length} queued`;
       q.bar.title = q.lines.slice(q.sent).join("\n");
+      this.placeQueueBar();
       return toast(`Added ${lines.length} to the queue`, 2500);
     }
     if (!this.running) return this.startQueue(lines, 0, stop, ""); // nothing is running: start right away
@@ -799,6 +834,14 @@ class Pane {
     const q = this.queue;
     invoke("pty_write", { id: this.id, data: `${CLEAR_LINE}${q.lines[q.sent++]}\r` }); // Ctrl+U clears what was typed
     q.label.textContent = `Running ${q.sent} of ${q.lines.length}`;
+    this.placeQueueBar();
+  }
+  // The bar is there only while something is left to cancel, and has its own strip so it never covers output.
+  placeQueueBar() {
+    const q = this.queue, left = !!q && q.sent < q.lines.length;
+    if (left) this.el.append(q.bar);
+    else q?.bar.remove();
+    this.el.classList.toggle("has-queue", left);
   }
   queueAfter(b) {
     const q = this.queue;
@@ -813,6 +856,7 @@ class Pane {
     clearTimeout(q.timer);
     q.bar.remove();
     this.queue = null;
+    this.placeQueueBar();
     if (message) toast(message, 3500);
   }
 
@@ -868,6 +912,7 @@ class Pane {
     this.blocks.push(b);
     const num = this.blocks.length;
     const li = document.createElement("li");
+    if (this.hits?.has(b.id)) { li.classList.add("trig-hit"); li.title = this.hits.get(b.id); }
     const label = document.createElement("span");
     label.className = b.exit === 0 ? "ok" : "fail";
     b.at = Date.now() - b.ms; // when the command started (earlier sessions are not listed here, so they have no time)
@@ -1138,8 +1183,34 @@ async function addPane(tab, cwd, font) {
   return pane;
 }
 
-function closePane(pane) {
+const runningIn = (list) => list.filter((p) => p.running && p.id !== null && !p.dead);
+const visibleTabs = () => tabs.filter((t) => !t.bg);
+
+// A tab with a running command is not closed before the user chose: stop it, keep it running in the background, or cancel.
+function askBeforeClosing(list, what, stop, keep) {
+  const busy = runningIn(list);
+  if (!prefs.closeAsk || !busy.length) return stop();
+  openDialog("A command is still running", (body) => {
+    const names = busy.map((p) => p.running.cmdEl?.textContent || "a command").slice(0, 3).map((c) => "• " + (c.length > 70 ? c.slice(0, 67) + "…" : c));
+    const text = Object.assign(document.createElement("div"), { className: "note" });
+    text.style.whiteSpace = "pre-wrap";
+    text.textContent = `Closing ${what} now would stop:\n${names.join("\n")}${busy.length > 3 ? `\n… and ${busy.length - 3} more` : ""}\n\n"Keep running" hides it; it stays in the list of background tasks (the ⏳ button in the tab bar) and tells you when it is done.`;
+    const row = Object.assign(document.createElement("div"), { className: "bg-actions" });
+    const mk = (label, fn, cls = "") => { const b = Object.assign(document.createElement("button"), { textContent: label, className: cls }); b.onclick = () => { closeDialog(); fn?.(); }; return b; };
+    const keepBtn = mk("Keep running in the background", keep, "linkbtn");
+    row.append(keepBtn, mk(`Stop and close`, stop), mk("Cancel"));
+    body.append(text, row);
+    setTimeout(() => keepBtn.focus(), 0);
+  });
+}
+
+function closePane(pane, force = false) {
   const tab = pane.tab;
+  if (!force && tab.panes.length > 0) {
+    return askBeforeClosing([pane], "this terminal", () => closePane(pane, true), () => {
+      if (tab.panes.length > 1) { movePanes([pane], null); sendToBackground(pane.tab); } else sendToBackground(tab);
+    });
+  }
   if (pane.id !== null) {
     panes.delete(pane.id);
     invoke("pty_close", { id: pane.id });
@@ -1226,7 +1297,26 @@ function moveTabItems(list, label) {
   return items;
 }
 
-function closeTab(tab) {
+function sendToBackground(tab) {
+  tab.bg = true;
+  tab.el.classList.remove("active");
+  const next = visibleTabs().find((t) => t !== tab);
+  if (next) selectTab(next);
+  else newTab(null);
+  renderTabBar(true);
+  persist();
+  toast("Keeps running in the background (⏳ in the tab bar)", 3500);
+}
+
+function restoreFromBackground(tab) {
+  tab.bg = false;
+  tab.done = false;
+  selectTab(tab);
+  persist();
+}
+
+function closeTab(tab, force = false) {
+  if (!force) return askBeforeClosing(tab.panes, "this tab", () => closeTab(tab, true), () => sendToBackground(tab));
   for (const p of [...tab.panes]) {
     if (p.id !== null) { panes.delete(p.id); invoke("pty_close", { id: p.id }); }
     p.dispose();
@@ -1234,13 +1324,14 @@ function closeTab(tab) {
   const idx = tabs.indexOf(tab);
   tabs.splice(idx, 1);
   tab.el.remove();
-  if (tabs.length === 0) {
+  if (visibleTabs().length === 0) {
     activePane = null;
     activeTab = null;
     newTab(null);
     return;
   }
-  selectTab(tabs[Math.min(idx, tabs.length - 1)]);
+  if (activeTab === tab || !tabs.includes(activeTab) || activeTab.bg) { const v = visibleTabs(); selectTab(v[Math.min(idx, v.length - 1)]); }
+  else renderTabBar(true);
   persist();
 }
 
@@ -1248,13 +1339,13 @@ const tabTitle = (tab) => fmtPath(tab.panes[0]?.cwd, prefs.tabTitle);
 
 let lastBar = "";
 function renderTabBar(force = false) {
-  const sig = JSON.stringify(tabs.map((t) => [tabTitle(t), t === activeTab, t.panes.some((p) => p.alert), !!t.temp]));
+  const sig = JSON.stringify(tabs.map((t) => [tabTitle(t), t === activeTab, t.panes.some((p) => p.alert), !!t.temp, !!t.bg, !!t.done]));
   if (!force && sig === lastBar) return;
   lastBar = sig;
   const host = $("tabs");
   if (!host.dataset.wheel) { host.dataset.wheel = "1"; host.addEventListener("wheel", (e) => { if (e.deltaX === 0) { host.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false }); }
   host.replaceChildren();
-  tabs.forEach((tab) => {
+  visibleTabs().forEach((tab) => {
     const b = document.createElement("div");
     b.className = "tab-btn" + (tab === activeTab ? " active" : "");
     b.title = fmtPath(tab.panes[0]?.cwd, "full");
@@ -1275,11 +1366,26 @@ function renderTabBar(force = false) {
     };
     host.append(b);
   });
+  const hidden = tabs.filter((t) => t.bg);
+  if (hidden.length) {
+    const done = hidden.filter((t) => t.done).length;
+    const chip = Object.assign(document.createElement("button"), { className: "bg-chip" + (done ? " done" : ""), textContent: `⏳ ${hidden.length}${done ? ` (${done} done)` : ""}` });
+    chip.title = "Background tasks: commands that keep running after their tab was closed";
+    chip.onclick = (e) => {
+      const r = chip.getBoundingClientRect();
+      showContextMenu(r.left, r.bottom, hidden.flatMap((t) => {
+        const label = `${t.done ? "✓ done" : "running"}: ${t.panes.map((p) => p.running?.cmdEl?.textContent || tabTitle(t)).join(", ").slice(0, 60)}`;
+        return [[`Open — ${label}`, () => restoreFromBackground(t)], [`Close — ${label}`, () => closeTab(t, true)]];
+      }));
+    };
+    host.append(chip);
+  }
 }
 
 function cycleTab(dir) {
-  if (tabs.length < 2) return;
-  selectTab(tabs[(tabs.indexOf(activeTab) + dir + tabs.length) % tabs.length]);
+  const v = visibleTabs();
+  if (v.length < 2) return;
+  selectTab(v[(v.indexOf(activeTab) + dir + v.length) % v.length]);
 }
 
 // ---------------------------------------------------------------- overview (all tabs at a glance)
@@ -1300,10 +1406,10 @@ function toggleOverview(force) {
   ov.replaceChildren();
   const head = document.createElement("div");
   head.className = "ov-head";
-  head.textContent = `${tabs.length} ${tabs.length === 1 ? "tab" : "tabs"}`;
+  head.textContent = `${visibleTabs().length} ${visibleTabs().length === 1 ? "tab" : "tabs"}`;
   const grid = document.createElement("div");
   grid.className = "ov-grid";
-  for (const tab of tabs) {
+  for (const tab of visibleTabs()) {
     const card = document.createElement("div");
     card.className = "ov-card" + (tab === activeTab ? " active" : "");
     const pre = document.createElement("pre");
@@ -1526,7 +1632,7 @@ function handleShortcut(e) {
   }
   const alt = /^Alt\+([1-9])$/.exec(combo);
   if (alt) {
-    const t = tabs[Number(alt[1]) - 1];
+    const t = visibleTabs()[Number(alt[1]) - 1];
     if (t) { selectTab(t); return true; }
     return false;
   }
@@ -1626,6 +1732,10 @@ function showPreferences() {
     const pkg = document.createElement("input");
     pkg.type = "checkbox"; pkg.checked = prefs.pkgClick;
     pkg.onchange = () => { prefs.pkgClick = pkg.checked; savePrefs(); };
+
+    const closeAsk = document.createElement("input");
+    closeAsk.type = "checkbox"; closeAsk.checked = prefs.closeAsk;
+    closeAsk.onchange = () => { prefs.closeAsk = closeAsk.checked; savePrefs(); };
 
     const scope = document.createElement("input");
     scope.type = "checkbox"; scope.checked = prefs.ownScope;
@@ -1728,6 +1838,7 @@ function showPreferences() {
  opt("Scrollback lines (full output is always saved to disk)", scroll),
       opt("Ctrl+click a folder or file name in the output to open it (archives are listed)", links),
       opt("Ctrl+click a package name in an install command to type that command (you press Enter)", pkg),
+      opt("Closing a tab or terminal while a command runs: ask first (stop it, or keep it running in the background)", closeAsk),
       ...(IS_WIN ? [opt("Windows: shell for new terminals (applies to terminals opened from now on)", winShell)] : []),
       ...(IS_WIN ? [] : [opt("Linux: start new terminals in their own systemd scope (a runaway program is stopped without taking Digterm along; applies to terminals opened from now on)", scope)]),
       heading("Autocorrect"), opt("Commands that are not found (typos, Windows names on Linux)", fix), opt("How sure a fix must be to run by itself", fixLevel),
@@ -1783,6 +1894,49 @@ function showPasteDialog() {
   });
 }
 
+const syncCommands = () => invoke("save_commands", { text: commandsFile(loadCommands()) }).catch((e) => toast(`Your commands were not saved: ${e}`, 5000));
+
+// The "My commands" part of the dictionary dialog.
+function myCommandsSection() {
+  const box = document.createElement("div");
+  box.className = "mine";
+  const list = document.createElement("div");
+  const form = document.createElement("form");
+  const field = (label, placeholder) => Object.assign(document.createElement("input"), { placeholder, ariaLabel: label, spellcheck: false, autocomplete: "off", autocapitalize: "off" });
+  const name = field("When I type", "When I type: main.py, py or *.py");
+  const run = field("Run", "Run: python3 main.py, python3 or python3 *");
+  const add = Object.assign(document.createElement("button"), { type: "submit", textContent: "Add", className: "linkbtn" });
+  const warn = Object.assign(document.createElement("div"), { className: "warn" });
+  const store = (next) => { saveCommands(next); syncCommands(); render(); };
+  const render = () => {
+    list.replaceChildren(...loadCommands().map((c) => {
+      const row = Object.assign(document.createElement("div"), { className: "mine-row" });
+      const text = Object.assign(document.createElement("code"), { textContent: `${c.name}  →  ${c.run}` });
+      const del = Object.assign(document.createElement("button"), { type: "button", textContent: "Remove" });
+      del.onclick = () => store(loadCommands().filter((x) => x.name !== c.name));
+      row.append(text, del);
+      return row;
+    }));
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const c = normalizeCommand({ name: name.value, run: run.value });
+    if (!c) { warn.textContent = "Write one word without spaces or / (or *.ending), and the command to run."; return; }
+    warn.textContent = "";
+    name.value = run.value = "";
+    store([...loadCommands().filter((x) => x.name !== c.name), c]);
+    name.focus();
+  };
+  form.append(name, run, add);
+  const note = Object.assign(document.createElement("div"), { className: "note" });
+  note.textContent = IS_WIN
+    ? "Not available in PowerShell or cmd yet (bash and zsh only)."
+    : 'Works for words the shell does not know. A word keeps what follows it (py → python3 makes "py app.py" run "python3 app.py"); in *.py, * is the name you typed. A cd inside such a command does not stick.';
+  box.append(Object.assign(document.createElement("h4"), { textContent: "My commands" }), list, form, warn, note);
+  render();
+  return box;
+}
+
 function showCommandDictionary() {
   openDialog("Linux / Windows commands", (body) => {
     const q = document.createElement("input");
@@ -1807,7 +1961,7 @@ function showCommandDictionary() {
     const note = document.createElement("div");
     note.className = "note";
     note.textContent = "A reference only: nothing is translated or run. Click a command to copy it.";
-    body.append(q, table, note);
+    body.append(myCommandsSection(), q, table, note);
     render();
     q.focus();
   });
@@ -2086,7 +2240,7 @@ function showPresets() {
 function showTriggers() {
   openDialog("Output triggers", (body) => {
     const note = Object.assign(document.createElement("div"), { className: "dim" });
-    note.textContent = "When a running command prints this text, Digterm tells you: a message, a ● on the tab if you are elsewhere, and a desktop notification if allowed. A trigger only notifies. It never runs anything.";
+    note.textContent = "When a running command prints this text, Digterm can tell you (a message, a ● on the tab if you are elsewhere, a desktop notification if allowed), mark the command in the Commands list, and offer one of your colour buttons. A button is only offered: nothing runs until you click Run it.";
     const list = document.createElement("div");
     const warn = Object.assign(document.createElement("div"), { className: "warn" });
     const render = () => {
@@ -2096,7 +2250,8 @@ function showTriggers() {
         row.className = "trigger";
         const on = Object.assign(document.createElement("input"), { type: "checkbox", checked: t.on, title: "On" });
         on.onchange = () => { t.on = on.checked; saveTriggers(triggers); };
-        const label = Object.assign(document.createElement("span"), { textContent: t.text + (t.regex ? "  (regex)" : "") + (t.caseless ? "" : "  (case)") });
+        const extra = [t.regex && "regex", !t.caseless && "case", t.notify === false && "no message", t.highlight && "marks command", t.button && `offers "${launchers.find((x) => x.id === t.button)?.name ?? "(button gone)"}"`].filter(Boolean);
+        const label = Object.assign(document.createElement("span"), { textContent: t.text + (extra.length ? `  (${extra.join(", ")})` : "") });
         const del = Object.assign(document.createElement("button"), { textContent: "Delete" });
         del.onclick = () => { triggers = triggers.filter((x) => x !== t); saveTriggers(triggers); render(); };
         row.append(on, label, del);
@@ -2107,9 +2262,14 @@ function showTriggers() {
     const text = Object.assign(document.createElement("input"), { placeholder: "Text to watch for (for example: error, finished, Listening on)" });
     const rx = Object.assign(document.createElement("input"), { type: "checkbox" });
     const cs = Object.assign(document.createElement("input"), { type: "checkbox" });
+    const msg = Object.assign(document.createElement("input"), { type: "checkbox", checked: true });
+    const hl = Object.assign(document.createElement("input"), { type: "checkbox", checked: true });
+    const btn = document.createElement("select");
+    btn.add(new Option("(none)", ""));
+    for (const l of launchers) btn.add(new Option(l.name, l.id));
     const add = Object.assign(document.createElement("button"), { textContent: "Add" });
     add.onclick = () => {
-      const t = normalizeTrigger({ text: text.value, regex: rx.checked, caseless: !cs.checked });
+      const t = normalizeTrigger({ text: text.value, regex: rx.checked, caseless: !cs.checked, notify: msg.checked, highlight: hl.checked, button: btn.value });
       if (!t) return void (warn.textContent = "Needs some text. A regular expression must be valid and not too complex.");
       warn.textContent = "";
       triggers = [...triggers, t];
@@ -2119,7 +2279,7 @@ function showTriggers() {
     };
     text.onkeydown = (e) => { if (e.key === "Enter") add.click(); };
     render();
-    body.append(note, list, opt("New trigger", text), opt("It is a regular expression", rx), opt("Match case", cs), warn, add);
+    body.append(note, list, opt("New trigger", text), opt("It is a regular expression", rx), opt("Match case", cs), opt("Show a message", msg), opt("Mark the command in the Commands list", hl), opt("Offer this button (asks first)", btn), warn, add);
     try { if (typeof Notification !== "undefined" && Notification.permission === "default") Notification.requestPermission(); } catch {}
     text.focus();
   });
@@ -2272,8 +2432,9 @@ function showHistory() {
             line.className = "hist-cmd";
             const label = document.createElement("span");
             const c = text.split("\n").map((l) => l.trim()).filter(Boolean).join(" ");
-            label.textContent = `${c || "(unknown command)"}  ·  ${b.lines.toLocaleString()} lines · exit ${b.exit ?? "?"}`;
-            label.title = c;
+            const when = b.at ? new Date(b.at) : null; // sessions saved before 0.7 have no start time
+            label.textContent = `${when ? when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) + "  ·  " : ""}${c || "(unknown command)"}  ·  ${b.lines.toLocaleString()} lines · exit ${b.exit ?? "?"}`;
+            label.title = when ? `${c}\nStarted ${when.toLocaleString()}` : c;
             const open = document.createElement("button");
             open.textContent = "Analyze";
             open.onclick = () => { closeDialog(); openAnalyze({ run: r.name, start: b.start, end: b.end, label: c || `Command #${b.id}` }); };
@@ -2340,7 +2501,7 @@ function showHistory() {
           out += `# ${new Date(r.modified * 1000).toLocaleString()} · ${fmtSize(r.size)}\n`;
           for (const [b, text] of await invoke("scan_run", { name: r.name })) {
             const c = text.split("\n").map((l) => l.trim()).filter(Boolean).join(" ");
-            out += `${c || "(unknown command)"}  (${b.lines.toLocaleString()} lines, exit ${b.exit ?? "?"})\n`;
+            out += `${b.at ? new Date(b.at).toLocaleTimeString() + "  " : ""}${c || "(unknown command)"}  (${b.lines.toLocaleString()} lines, exit ${b.exit ?? "?"})\n`;
           }
           out += "\n";
         }
@@ -2594,8 +2755,8 @@ $("overview-btn").onclick = () => toggleOverview();
 let lastSaved = "";
 async function persist() {
   const data = {
-    active: Math.max(0, tabs.filter((t) => !t.temp).indexOf(activeTab)),
-    tabs: tabs.filter((t) => !t.temp).map((t) => ({ panes: t.panes.map((p) => ({ cwd: p.cwd, font: p.font, manual: p.manual })) })),
+    active: Math.max(0, tabs.filter((t) => !t.temp && !t.bg).indexOf(activeTab)),
+    tabs: tabs.filter((t) => !t.temp && !t.bg).map((t) => ({ panes: t.panes.map((p) => ({ cwd: p.cwd, font: p.font, manual: p.manual })) })),
   };
   const json = JSON.stringify(data);
   if (json === lastSaved) return;
@@ -2635,7 +2796,15 @@ await listen("tauri://drag-drop", (e) => {
   const path = e.payload?.paths?.[0];
   if (path) openAnalyze({ label: `File: ${basename(path)}`, importPath: path });
 });
-await listen("pty-block", (e) => panes.get(e.payload.session)?.addBlock(e.payload));
+await listen("pty-block", (e) => {
+  const p = panes.get(e.payload.session);
+  p?.addBlock(e.payload);
+  if (p?.tab.bg) {
+    p.tab.done = true;
+    renderTabBar(true);
+    toast(`Background task finished (exit ${e.payload.exit ?? "?"}): ${(e.payload.command || "").slice(0, 60)}`, 6000);
+  }
+});
 // Errors in the window: written to crash.log and shown once in a while, so a failure is not silent
 let lastErrorToast = 0;
 function reportError(text) {
@@ -2653,7 +2822,7 @@ await listen("pty-exit", (e) => {
   const { id, code, busy, tail } = e.payload;
   const p = panes.get(id);
   if (!p) return;
-  if (!busy && code < 128) return closePane(p); // a normal exit (at the prompt, even with the last command's error code), like closing a terminal window's last shell
+  if (!busy && code < 128) return closePane(p, true); // a normal exit (at the prompt, even with the last command's error code), like closing a terminal window's last shell
   // the shell ended by itself in an unusual way (a script error, a crash): keep the pane and say why
   p.dead = true;
   const bar = document.createElement("div");
@@ -2662,7 +2831,7 @@ await listen("pty-exit", (e) => {
   const detail = Object.assign(document.createElement("pre"), { textContent: tail || "" });
   detail.hidden = !tail;
   const close = Object.assign(document.createElement("button"), { textContent: "Close this terminal" });
-  close.onclick = () => closePane(p);
+  close.onclick = () => closePane(p, true);
   bar.append(msg, detail, close);
   p.el.append(bar);
 });
@@ -2685,6 +2854,7 @@ if (!ISOLATED && !prefs.simpleAsked && !prefs.simpleMode) {
 if (prefs.alwaysOnTop) getCurrentWindow().setAlwaysOnTop(true).catch(() => {});
 renderLaunchers();
 invoke("clear_unpacked").catch(() => {});
+syncCommands(); // the file the shell reads for your own commands
 invoke("clear_temp").catch(() => {}); // output of temporary tabs from windows that ended without closing them
 invoke("drop_empty_runs").catch(() => {}); // saved sessions in which no command was run // unpacked copies of compressed history from the last run
 runCleanup().catch(() => {});

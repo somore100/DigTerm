@@ -586,6 +586,31 @@ check(document.querySelectorAll(".tab-btn").length >= 2, "new tab shortcut opens
   w.localStorage.setItem("digterm.prefs", JSON.stringify({ ...prefsBox, copyStyle: "windows" }));
 }
 
+// your own commands: the real bash integration runs them for words the shell does not know
+if (process.platform !== "win32") {
+  const { execFileSync } = await import("node:child_process");
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { commandsFile, normalizeCommand } = await import("../../src/mycommands.js");
+  check(!normalizeCommand({ name: "a b", run: "ls" }) && !normalizeCommand({ name: "x", run: "a\nb" }), "unusable own commands are refused");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dt-mine-"));
+  const file = path.join(dir, "mine.tsv");
+  fs.writeFileSync(file, commandsFile([{ name: "main.py", run: "echo ran main" }, { name: "py", run: "echo python3" }, { name: "*.zz", run: "echo open *" }, { name: "loop", run: "loop" }]));
+  const script = fileURLToPath(new URL("../../src-tauri/shell/integration.bash", import.meta.url));
+  const sh = (line) => execFileSync("bash", ["--norc", "-c", `. "$0" 2>/dev/null; ${line}`, script], { env: { PATH: process.env.PATH, HOME: dir, DIGTERM_COMMANDS: file }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  check(sh("main.py") === "ran main", "an own command runs for its word");
+  check(sh("py 'a b' c") === "python3 a b c", "a starter word keeps what follows it");
+  check(sh("'x y.zz'") === "open x y.zz", "a *.ending rule gets the typed name");
+  check(sh("loop || echo $?") === "127" && sh("nothing_here || echo $?") === "127", "unknown words still fail");
+  check(sh("color 0a") === "\x1b]11;#0c0c0c\x07\x1b]10;#16c60c\x07", "color sets background and text like cmd");
+  check(sh("color || :") === "\x1b]110\x07\x1b]111\x07" && sh("color aa || echo $?") === "1", "color resets, and refuses two equal colours");
+  check(sh("prompt 'hacker : XD'; echo \"[${PS1@P}]\"").includes("hacker : XD "), "prompt sets your own text");
+  check(sh("cd /; prompt '$P$G $(echo no) \\\\u'; printf %s \"${PS1@P}\"").includes("/> $(echo no) \\\\u "), "prompt codes are filled in and nothing in the text runs");
+  check(sh("PS1=old; prompt x; prompt; echo $PS1") === "old", "prompt alone puts the old prompt back");
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
 // command dictionary
 {
   const { searchCommands } = await import("../../src/cmddict.js");
@@ -734,6 +759,7 @@ check(document.querySelectorAll(".tab-btn").length >= 2, "new tab shortcut opens
   check(document.querySelector(".queue-bar"), "a queue bar shows while it runs");
   await globalThis.__events["pty-block"]({ payload: { session: sid, id: 300, cmd_start: 1, start: 2, end: 3, lines: 1, exit: 0, ms: 5 } });
   check(writes().length === 2 && /echo two\r$/.test(writes()[1]), "the next command is sent when the first has finished");
+  check(!document.querySelector(".queue-bar") && !document.querySelector(".has-queue"), "no bar while the last queued command runs");
   await globalThis.__events["pty-block"]({ payload: { session: sid, id: 301, cmd_start: 4, start: 5, end: 6, lines: 1, exit: 0, ms: 5 } });
   check(!document.querySelector(".queue-bar"), "the queue bar goes away when all have run");
 }
@@ -869,10 +895,16 @@ check(document.querySelectorAll(".tab-btn").length >= 2, "new tab shortcut opens
   const push = (x) => globalThis.__channels[sid - 1].onmessage(Array.from(enc(x)));
   push("Listening on 3000\r\n");
   check(!document.querySelector(".toast.show")?.textContent.includes("Listening on"), "output while no command runs does not fire (typed text is not matched)");
+  globalThis.__dbg = true;
   await globalThis.__events["pty-block-start"]({ payload: { session: sid, id: 900, cmd_start: 1, start: 2 } });
   push("Listening on 3000\r\n");
   check(/Trigger "Listening on": Listening on 3000/.test(document.querySelector(".toast")?.textContent ?? ""), "output of a running command fires the trigger with a message");
+  check(!!document.querySelector("li.running.trig-hit"), "a trigger marks the running command in the Commands list");
   await globalThis.__events["pty-block"]({ payload: { session: sid, id: 900, cmd_start: 1, start: 2, end: 3, lines: 1, exit: 0, ms: 5 } });
+  check(!!document.querySelector("li.trig-hit:not(.running)"), "the mark stays on the finished command");
+  const nt = T.normalizeTrigger({ text: "x", button: "abc", highlight: 1, notify: false });
+  check(nt.button === "abc" && nt.highlight === true && nt.notify === false, "trigger actions are kept");
+  check(T.normalizeTrigger({ text: "y" }).notify === true && T.normalizeTrigger({ text: "y" }).button === "", "old triggers keep notifying and offer no button");
 }
 
 // Analyze pasted text: Open file…
@@ -1079,6 +1111,38 @@ check(document.querySelectorAll(".tab-btn").length >= 2, "new tab shortcut opens
   [...st.querySelectorAll("button")].find((b) => b.textContent === "✕").click();
   check(!document.getElementById("selftest"), "the self-test panel closes");
   check(document.getElementById("dialog-host").hidden, "the self-test leaves no dialog open");
+}
+
+// closing a tab while a command runs: ask; keep it in the background; it says when it is done; stop closes it
+{
+  const visible = () => document.querySelectorAll("#tabs .tab-btn").length;
+  chord("KeyT", "T", { ctrlKey: true, shiftKey: true });
+  await wait(40);
+  const before = visible();
+  const sid = globalThis.__lastSpawnId;
+  await globalThis.__events["pty-block-start"]({ payload: { session: sid, id: 900, cmd_start: 5000, start: 5010 } });
+  const host = document.getElementById("dialog-host");
+  document.querySelector("#tabs .tab-btn.active button").click();
+  check(!host.hidden && /still running/.test(host.textContent), "closing a tab with a running command asks first");
+  const btn = (re) => [...host.querySelectorAll("button")].find((b) => re.test(b.textContent));
+  btn(/Cancel/).click();
+  check(visible() === before, "Cancel keeps the tab");
+  document.querySelector("#tabs .tab-btn.active button").click();
+  btn(/Keep running/).click();
+  await wait(30);
+  check(visible() === before - 1 && document.querySelector(".bg-chip"), "Keep running hides the tab and shows the background button");
+  check(!globalThis.__calls.some(([c, a]) => c === "pty_close" && a.id === sid), "the command was not stopped");
+  await globalThis.__events["pty-block"]({ payload: { session: sid, id: 900, cmd_start: 5000, start: 5010, end: 5020, lines: 1, exit: 0, ms: 5, command: "sleep 30" } });
+  await wait(20);
+  check(/done/.test(document.querySelector(".bg-chip")?.textContent || ""), "the background button says a task finished");
+  chord("KeyT", "T", { ctrlKey: true, shiftKey: true });
+  await wait(40);
+  const sid2 = globalThis.__lastSpawnId;
+  await globalThis.__events["pty-block-start"]({ payload: { session: sid2, id: 901, cmd_start: 6000, start: 6010 } });
+  document.querySelector("#tabs .tab-btn.active button").click();
+  btn(/Stop and close/).click();
+  await wait(30);
+  check(globalThis.__calls.some(([c, a]) => c === "pty_close" && a.id === sid2), "Stop and close ends the command");
 }
 
 if (problems.length) {

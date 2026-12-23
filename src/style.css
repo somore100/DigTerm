@@ -185,9 +185,11 @@ mark.w-note { color: var(--note-fg); background: var(--note-bg); }
 @keyframes caret-blink { 50% { opacity: 0; } }
 .tsel { background: var(--tsel); border-radius: 2px; } /* selected text: brighter than the line band so both can be told apart */
 
-/* interface chrome is not selectable text; terminals, the viewer's lines and inputs are */
+/* interface chrome is not selectable text; the viewer's lines and inputs are. Terminals are not selectable by the web view:
+   xterm draws its own selection, and a second, native one would stick on top of the rows (a click does not clear it) */
 html, body { user-select: none; -webkit-user-select: none; cursor: default; }
-input, textarea, select, .xterm, .row .tx, #runfile, .dialog .note { user-select: text; -webkit-user-select: text; }
+input, textarea, select, .row .tx, #runfile, .dialog .note { user-select: text; -webkit-user-select: text; }
+.xterm, .xterm-screen, .xterm-rows { user-select: none; -webkit-user-select: none; }
 button, .tab-btn, .ov-card, .theme-btn { cursor: pointer; }
 .an-body { cursor: text; }
 
@@ -275,6 +277,11 @@ body.isolated #tabbar::before { content: "isolated · nothing is saved"; font-si
 .an-editor[hidden] { display: none; }
 .hid { background: #000; color: #000; border-radius: 2px; }
 
+.mine { margin-bottom: 14px; }
+.mine h4 { margin: 0 0 6px; }
+.mine form, .mine-row { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; }
+.mine form input { flex: 1; min-width: 0; }
+.mine-row code { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .dict-search { width: 100%; margin-bottom: 8px; box-sizing: border-box; }
 table.dict { border-collapse: collapse; width: 100%; font-size: 12px; }
 table.dict th, table.dict td { text-align: left; padding: 3px 8px; border-bottom: 1px solid var(--line); }
@@ -288,7 +295,8 @@ table.dict td:not(:first-child):hover { background: var(--hover); }
 .hist-top { display: flex; align-items: center; gap: 6px; }
 .hist-top .hist-head { flex: 1; }
 .dialog .hist-top .hist-head { width: auto; }
-.queue-bar { position: absolute; left: 8px; bottom: 8px; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 4px 8px; font-size: 12px; background: var(--bg2); border: 1px solid var(--line2); border-radius: 6px; }
+.pane.has-queue .pane-term { bottom: 34px; }
+.queue-bar { position: absolute; left: 8px; bottom: 4px; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 4px 8px; font-size: 12px; background: var(--bg2); border: 1px solid var(--line2); border-radius: 6px; }
 .batch-area { width: 100%; box-sizing: border-box; font-family: monospace; margin-bottom: 6px; }
 .batch-row { display: flex; gap: 6px; margin-bottom: 6px; }
 #launchers { width: 36px; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px 0; background: var(--bg3); border-right: 1px solid var(--line); overflow-y: auto; }
@@ -386,3 +394,11 @@ body.simple #blocks .pick { display: none !important; }
 .simple-ask span { flex: 1; min-width: 200px; }
 .simple-ask button { font: inherit; color: inherit; background: var(--btn); border: 1px solid var(--line2); border-radius: 4px; padding: 2px 10px; cursor: pointer; }
 .older-bar span { flex: 1; min-width: 0; }
+
+/* closing a tab with a running command; the ⏳ button for background tasks */
+.dialog .bg-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.dialog .bg-actions button { font: inherit; font-size: 13px; color: inherit; background: var(--btn); border: 1px solid var(--line2); border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+.bg-chip { font: inherit; font-size: 12px; color: inherit; background: var(--bg3); border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; cursor: pointer; white-space: nowrap; }
+.bg-chip.done { border-color: #26a269; }
+/* a command in which a trigger matched */
+li.trig-hit { box-shadow: inset 3px 0 0 #e5a50a; }
