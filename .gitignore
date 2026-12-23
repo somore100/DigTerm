@@ -8,3 +8,6 @@ src-tauri/gen/
 venv/
 CLAUDE.md
 claude.md
+
+# personal notes on the GitHub page settings, kept locally
+GITHUB_SETUP.md
