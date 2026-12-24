@@ -1433,6 +1433,7 @@ async function keepTab(tab) {
 }
 
 let lastBar = "";
+let shownTab = ""; // the active tab's label when it was last scrolled into view
 function renderTabBar(force = false) {
   if (tabDragged && tabDrag) return; // the buttons are being moved: draw again when the drag ends
   const sig = JSON.stringify(tabs.map((t) => [tabTitle(t), t === activeTab, t.panes.some((p) => p.alert), isTemp(t), !!t.bg, !!t.done]));
@@ -1440,6 +1441,7 @@ function renderTabBar(force = false) {
   lastBar = sig;
   const host = $("tabs");
   if (!host.dataset.wheel) { host.dataset.wheel = "1"; host.addEventListener("wheel", (e) => { if (e.deltaX === 0) { host.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false }); }
+  const scrolled = host.scrollLeft;
   host.replaceChildren();
   visibleTabs().forEach((tab) => {
     const b = document.createElement("div");
@@ -1484,6 +1486,11 @@ function renderTabBar(force = false) {
     };
     host.append(chip);
   }
+  // with many tabs the active one (and its Keep button) can be past the edge: bring it into view when it changes
+  host.scrollLeft = scrolled;
+  const on = host.querySelector(".tab-btn.active");
+  const label = on ? `${tabs.indexOf(activeTab)} ${on.textContent}` : "";
+  if (label !== shownTab) { shownTab = label; on?.scrollIntoView?.({ block: "nearest", inline: "nearest" }); }
 }
 
 function cycleTab(dir) {
@@ -1734,6 +1741,10 @@ function handleShortcut(e) {
     if (!$("overview").hidden) { toggleOverview(false); return true; }
     return false;
   }
+  if (!$("dialog-host").hidden && (combo === "Ctrl+F" || combo === "Ctrl+Shift+F")) {
+    const q = document.querySelector("#dialog-host .dialog-search, #dialog-host .dict-search");
+    if (q) { q.focus(); q.select(); q.scrollIntoView?.({ block: "nearest" }); return true; }
+  }
   const alt = /^Alt\+([1-9])$/.exec(combo);
   if (alt) {
     const t = visibleTabs()[Number(alt[1]) - 1];
@@ -1760,7 +1771,29 @@ function closeDialog() {
   activePane?.term.focus();
 }
 
-function openDialog(title, build) {
+// A search box over a dialog's rows. Every typed word must be in the row; a matching section heading keeps its whole section.
+function dialogSearch(body, placeholder) {
+  const q = Object.assign(document.createElement("input"), { type: "search", placeholder: `${placeholder} (Ctrl+F)`, className: "dialog-search", ariaLabel: placeholder, spellcheck: false, autocomplete: "off" });
+  const none = Object.assign(document.createElement("div"), { className: "note", textContent: "Nothing found.", hidden: true });
+  const apply = () => {
+    const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const has = (el) => words.every((w) => el.textContent.toLowerCase().includes(w));
+    let head = null, whole = false, found = false;
+    for (const el of body.children) {
+      if (el.tagName === "H3") { head = el; whole = words.length > 0 && has(el); el.hidden = words.length > 0 && !whole; found ||= whole; continue; }
+      const row = el.matches(".opt, .preset");
+      const show = !words.length || whole || (row && has(el));
+      el.hidden = !show;
+      if (show && row) { found = true; if (head) head.hidden = false; }
+    }
+    none.hidden = !words.length || found;
+  };
+  q.oninput = apply;
+  new MutationObserver(apply).observe(body, { childList: true }); // the shortcuts list is redrawn after a change
+  return { q, none, apply };
+}
+
+function openDialog(title, build, { search } = {}) {
   const host = $("dialog-host");
   host.replaceChildren();
   const box = document.createElement("div");
@@ -1775,11 +1808,16 @@ function openDialog(title, build) {
   head.append(t, x);
   const body = document.createElement("div");
   body.className = "body";
-  box.append(head, body);
+  const top = Object.assign(document.createElement("div"), { className: "dialog-top" }); // stays put while the rows scroll
+  top.append(head);
+  box.append(top, body);
+  const found = search ? dialogSearch(body, search) : null;
+  if (found) { top.append(found.q); box.append(found.none); }
   host.append(box);
   host.onmousedown = (e) => { if (e.target === host) closeDialog(); };
   build(body);
   host.hidden = false;
+  found?.q.focus();
 }
 
 function opt(label, control) {
@@ -1967,7 +2005,7 @@ function showPreferences() {
     note.className = "note";
     note.textContent = "Highlight words and folding are set inside the output viewer. Keyboard shortcuts are under the menu.";
     body.append(note);
-  });
+  }, { search: "Search settings" });
 }
 
 function showPasteDialog() {
@@ -2346,7 +2384,7 @@ function showPresets() {
       row.append(head, code, btns);
       body.append(row);
     }
-  });
+  }, { search: "Search checks" });
 }
 
 function showTriggers() {
@@ -2434,7 +2472,7 @@ function showShortcuts() {
       body.append(reset);
     };
     render();
-  });
+  }, { search: "Search shortcuts" });
 }
 
 const HIST_RANGES = [["All time", 0], ["Past hour", 3600], ["Past 24 hours", 86400], ["Past 7 days", 7 * 86400], ["Past 30 days", 30 * 86400], ["Past year", 365 * 86400]];

@@ -79,6 +79,7 @@ Documentation: [features](docs/features/) · [keyboard shortcuts](docs/keyboard-
   in the history and is unpacked when you open it. Open terminals are never touched. Commands show the time they started.
 
 **Workflow helpers** (all optional; the ones that change behaviour are off by default)
+- **Search in dialogs**: Preferences, Keyboard shortcuts and Presets have a search box (Ctrl+F).
 - **Temporary until kept** (Preferences, off by default): new tabs start temporary (marked `◌`). **Keep** on the tab
   saves its output to History, including what already ran. Closing an unkept tab, or a crash, loses that output, and
   History and the MCP server do not see it before it is kept. (*Menu → New temporary tab* gives one such tab without

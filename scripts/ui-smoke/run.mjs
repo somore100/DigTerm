@@ -42,7 +42,7 @@ await build({
 const html = fs.readFileSync(path.join(root, "index.html"), "utf8").replace(/<script[^>]*><\/script>/, "");
 const dom = new JSDOM(html, { pretendToBeVisual: true, url: "http://localhost/" });
 const w = dom.window;
-for (const k of ["window", "document", "localStorage", "navigator", "HTMLElement", "Node", "Option", "getComputedStyle", "requestAnimationFrame"]) {
+for (const k of ["window", "document", "localStorage", "navigator", "HTMLElement", "Node", "Option", "MutationObserver", "getComputedStyle", "requestAnimationFrame"]) {
   Object.defineProperty(globalThis, k, { value: k === "window" ? w : typeof w[k] === "function" ? w[k].bind(w) : w[k], configurable: true, writable: true });
 }
 globalThis.ResizeObserver = class { observe() {} disconnect() {} };
@@ -883,6 +883,26 @@ if (process.platform !== "win32") {
     box.dispatchEvent(new document.defaultView.Event("change", { bubbles: true }));
     document.querySelector("#dialog-host header button").click();
   };
+  {
+    document.getElementById("menu-btn").click();
+    [...menu.querySelectorAll("button")].find((b) => b.textContent.startsWith("Preferences")).click();
+    const q = document.querySelector("#dialog-host .dialog-search");
+    const rows = () => [...document.querySelectorAll("#dialog-host .opt")].filter((r) => !r.hidden);
+    const all = rows().length;
+    const type = (v) => { q.value = v; q.dispatchEvent(new document.defaultView.Event("input", { bubbles: true })); };
+    type("temporary keep");
+    check(rows().length === 1 && /temporary until you press Keep/.test(rows()[0].textContent), "searching Preferences finds the temporary tabs setting");
+    type("saved output");
+    check(rows().length > 3, "searching a section name keeps the whole section");
+    type("qqqqzz");
+    check(rows().length === 0 && /Nothing found/.test(document.querySelector("#dialog-host").textContent), "a search with no match says so");
+    type("");
+    check(rows().length === all, "clearing the search shows every setting again");
+    document.querySelector("#dialog-host header button").focus();
+    chord("KeyF", "f", { ctrlKey: true });
+    check(document.activeElement === q, "Ctrl+F goes to the search box of an open dialog");
+    document.querySelector("#dialog-host header button").click();
+  }
   toggle();
   check((await newSpawn()).temp === true, "with the option on, a new tab starts temporary");
   const keep = tabBtns().at(-1).querySelector(".tab-keep");
