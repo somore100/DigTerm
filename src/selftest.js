@@ -29,7 +29,7 @@ export const RUN = {
   "Delete a folder": { sh: "rm -r sub && echo gone", ps: "Remove-Item -Recurse sub; 'gone'", expect: /gone/ },
   "Make a folder": { sh: "mkdir -p x/y && ls x", ps: "New-Item -ItemType Directory x\\y | Out-Null; Get-ChildItem x", expect: /y/ },
   "Create an empty file": { sh: "touch e.txt && ls e.txt", ps: "New-Item e.txt | Out-Null; Get-ChildItem e.txt", expect: /e\.txt/ },
-  "Search text in files": { sh: "grep -rn alpha .", ps: "Select-String -Path * -Pattern alpha", expect: /alpha/ },
+  "Search text in files": { sh: "grep -rn alpha .", ps: "Get-ChildItem -File -Recurse | Select-String -Pattern alpha", expect: /alpha/ },
   "Find files by name": { sh: "find . -name '*.txt'", ps: "Get-ChildItem -Recurse -Filter *.txt", expect: /a\.txt/ },
   "Where is a command": { sh: "which ls", ps: "Get-Command Get-Date", expect: /ls|Get-Date/ },
   "Clear the screen": { sh: "clear", ps: "Clear-Host", expect: null },
@@ -300,13 +300,13 @@ export async function runSelfTest(env, report) {
     tempTabs.push(tab);
     const pane = tab.panes[0];
     ok(pane && pane.id !== null, "the terminal did not start");
-    // the shell is ready when it has stopped printing
+    // the shell is ready when it has shown a prompt and stopped printing (PowerShell can pause while still loading)
     let last = -1, same = 0;
     await waitFor(async () => {
       const n = await env.invoke("session_len", { id: pane.id }).catch(() => null);
       if (n > 0 && n === last) same++; else { same = 0; last = n; }
-      return same >= 8;
-    }, 25000, "the shell to start");
+      return same >= 8 && pane.prompted;
+    }, 60000, "the shell to start and show a prompt");
     return {
       pane,
       tab,

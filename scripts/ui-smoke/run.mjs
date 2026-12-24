@@ -859,8 +859,42 @@ if (process.platform !== "win32") {
   const saved = [...globalThis.__calls].reverse().find(([c]) => c === "save_layout");
   check(!saved || JSON.parse(saved[1].json).tabs.length <= n0, "the temporary tab is left out of the saved tabs");
   check(!!document.getElementById("pick-all"), "the Commands panel has Select all");
-  tabBtns().at(-1).querySelector("button").click();
+  tabBtns().at(-1).querySelector("button[aria-label^='Close tab']").click();
   await wait(50);
+}
+
+// "new tabs are temporary until kept": off by default; Keep saves the output and unmarks the tab
+{
+  const tabBtns = () => [...document.querySelectorAll("#tabs .tab-btn")];
+  const newSpawn = async () => {
+    chord("KeyT", "T", { ctrlKey: true, shiftKey: true });
+    await wait(150);
+    return [...globalThis.__calls].reverse().find(([c]) => c === "pty_spawn")[1];
+  };
+  const close = async () => { tabBtns().at(-1).querySelector("button[aria-label^='Close tab']").click(); await wait(50); };
+  check((await newSpawn()).temp === false && !tabBtns().at(-1).querySelector(".tab-keep"), "a new tab is saved by default");
+  await close();
+  const toggle = () => {
+    document.getElementById("menu-btn").click();
+    [...menu.querySelectorAll("button")].find((b) => b.textContent.startsWith("Preferences")).click();
+    const row = [...document.querySelectorAll("#dialog-host .opt")].find((r) => /temporary until you press Keep/.test(r.textContent));
+    const box = row.querySelector("input");
+    box.checked = !box.checked;
+    box.dispatchEvent(new document.defaultView.Event("change", { bubbles: true }));
+    document.querySelector("#dialog-host header button").click();
+  };
+  toggle();
+  check((await newSpawn()).temp === true, "with the option on, a new tab starts temporary");
+  const keep = tabBtns().at(-1).querySelector(".tab-keep");
+  check(keep && /◌/.test(tabBtns().at(-1).textContent), "a temporary tab is marked and has Keep");
+  keep?.click();
+  await wait(80);
+  check(globalThis.__calls.some(([c]) => c === "pty_keep"), "Keep asks the backend to save the output");
+  check(!/◌/.test(tabBtns().at(-1).textContent) && !tabBtns().at(-1).querySelector(".tab-keep"), "a kept tab is a normal tab");
+  await close();
+  toggle();
+  check((await newSpawn()).temp === false, "with the option off again, new tabs are saved");
+  await close();
 }
 
 // drag a tab to another place

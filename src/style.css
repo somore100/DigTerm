@@ -76,6 +76,7 @@ mark.w-note { color: var(--note-fg); background: var(--note-bg); }
 #tabs.sorting .tab-btn:not(.dragging) { transition: transform 0.15s ease; }
 .tab-btn button { font-size: 11px; color: inherit; opacity: 0.55; background: transparent; border: none; cursor: pointer; border-radius: 4px; }
 .tab-btn button:hover { opacity: 1; background: var(--hover); }
+.tab-btn button.tab-keep { opacity: 0.85; border: 1px solid var(--line); padding: 0 6px; }
 #menu { position: fixed; top: 38px; right: 6px; z-index: 70; max-height: calc(100vh - 46px); overflow-y: auto; min-width: 240px; padding: 6px; background: var(--bg2); border: 1px solid var(--line2); border-radius: 8px; box-shadow: 0 8px 24px #0008; font-size: 13px; }
 #menu[hidden] { display: none; }
 #menu button { display: flex; justify-content: space-between; width: 100%; text-align: left; }

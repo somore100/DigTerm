@@ -62,6 +62,8 @@ const PREF_DEFAULTS = {
   winShell: "powershell", // Windows: "powershell" (ls works, command blocks) or "cmd" (the command prompt)
   closeAsk: true, // closing a tab or pane while a command runs asks first: stop it, or keep it running in the background
   ownScope: false, // Linux: each new terminal's shell runs in its own systemd scope, so the system's memory killer can stop it without stopping Digterm
+  tempFirst: false, // new tabs start temporary (nothing kept) until their Keep button is pressed
+  noPager: false, // new terminals get PAGER=cat (and git's, systemd's): journalctl, git log, systemctl status print straight out instead of opening `less`
   pkgClick: true, // right Ctrl+click a package name in an install command types that command (you press Enter)
   folderLinks: true, // Ctrl+click a folder name in the output to cd into it
   buttonsShown: false, // the colour buttons strip on the left
@@ -351,14 +353,14 @@ class Pane {
       this.term.clearSelection();
       return false;
     });
-    this.term.onData((data) => { if (this.id !== null && !this.dead) invoke("pty_write", { id: this.id, data }); });
+    this.term.onData((data) => { if (this.id !== null && !this.dead) invoke("pty_write", { id: this.id, data }).catch(() => {}); }); // a reply can arrive after the shell is gone
     // debounced: the shell redraws its prompt on every size change, so only send the settled size
     this.term.onResize(({ rows, cols }) => {
       clearTimeout(this.resizeTimer);
       this.resizeTimer = setTimeout(() => {
         if (this.id === null || (this.sent?.rows === rows && this.sent?.cols === cols)) return;
         this.sent = { rows, cols };
-        invoke("pty_resize", { id: this.id, rows, cols });
+        invoke("pty_resize", { id: this.id, rows, cols }).catch(() => {});
       }, 150);
     });
     new ResizeObserver(() => { try { this.fit.fit(); } catch {} }).observe(this.termEl);
@@ -470,13 +472,15 @@ class Pane {
       if (this.running && triggers.length) for (const h of this.watcher.feed(bytes)) this.triggerFired(h); // only while a command runs, so typed text is not matched
     };
     this.sent = { rows: this.term.rows, cols: this.term.cols };
+    this.temp = !!this.tab.temp; // output not kept (until Keep)
     const info = await invoke("pty_spawn", {
       onData,
       rows: this.term.rows,
       cols: this.term.cols,
       cwd: this.cwd,
-      temp: !!this.tab.temp,
+      temp: this.temp,
       scope: !!prefs.ownScope && !IS_WIN,
+      noPager: !!prefs.noPager,
       shell: IS_WIN ? prefs.winShell : undefined,
     });
     this.id = info.id;
@@ -504,6 +508,7 @@ class Pane {
           }
         }
       }
+      else if (data[0] === "B") this.prompted = true; // the shell has printed a prompt and is ready for input
       return false;
     });
   }
@@ -1003,6 +1008,7 @@ class Pane {
   }
 
   dispose() {
+    clearTimeout(this.resizeTimer); // a resize still waiting would reach a closed session
     this.cancelQueue();
     this.clearRunning();
     this.term.dispose();
@@ -1243,7 +1249,7 @@ function createTab() {
   return tab;
 }
 
-async function newTab(cwd, font, temp = false) {
+async function newTab(cwd, font, temp = prefs.tempFirst && !ISOLATED) {
   const tab = createTab();
   tab.temp = temp; // a temporary tab is not saved: not in the restored tabs, and its output is deleted when it closes
   renderTabBar(true);
@@ -1269,6 +1275,7 @@ function movePanes(list, target) {
   const from = list[0].tab;
   if (target === from || (!target && from.panes.length === list.length)) return;
   const dest = target ?? createTab();
+  if (!target) dest.temp = from.temp; // terminals split off a temporary tab stay temporary
   for (const p of list) {
     from.panes = from.panes.filter((x) => x !== p);
     if (from.last === p) from.last = null;
@@ -1404,10 +1411,31 @@ function endTabDrag() {
   el.style.transform = "";
 }
 
+// A tab with a terminal whose output is not kept yet (moving terminals between tabs can mix both kinds).
+const isTemp = (tab) => !!tab.temp || tab.panes.some((p) => p.temp);
+
+// The Keep button: the tab's output, from its beginning, goes into History and the tab is restored next time.
+async function keepTab(tab) {
+  try {
+    for (const p of tab.panes) {
+      if (!p.temp || p.id === null) continue;
+      p.runFile = await invoke("pty_keep", { id: p.id });
+      p.temp = false;
+    }
+    tab.temp = false;
+    toast("Kept: this tab's output is now in History", 3000);
+  } catch (e) {
+    toast(String(e), 6000);
+  }
+  renderTabBar(true);
+  updateStatus();
+  persist();
+}
+
 let lastBar = "";
 function renderTabBar(force = false) {
   if (tabDragged && tabDrag) return; // the buttons are being moved: draw again when the drag ends
-  const sig = JSON.stringify(tabs.map((t) => [tabTitle(t), t === activeTab, t.panes.some((p) => p.alert), !!t.temp, !!t.bg, !!t.done]));
+  const sig = JSON.stringify(tabs.map((t) => [tabTitle(t), t === activeTab, t.panes.some((p) => p.alert), isTemp(t), !!t.bg, !!t.done]));
   if (!force && sig === lastBar) return;
   lastBar = sig;
   const host = $("tabs");
@@ -1418,13 +1446,19 @@ function renderTabBar(force = false) {
     b.className = "tab-btn" + (tab === activeTab ? " active" : "");
     b.title = fmtPath(tab.panes[0]?.cwd, "full");
     const title = document.createElement("span");
-    title.textContent = (tab.panes.some((p) => p.alert) ? "● " : "") + (tab.temp ? "◌ " : "") + tabTitle(tab);
-    if (tab.temp) title.title = "Temporary tab: not saved, its output is deleted when it closes";
+    title.textContent = (tab.panes.some((p) => p.alert) ? "● " : "") + (isTemp(tab) ? "◌ " : "") + tabTitle(tab);
+    if (isTemp(tab)) title.title = "Temporary tab: not saved, its output is deleted when it closes";
     const x = document.createElement("button");
     x.textContent = "✕";
     x.setAttribute("aria-label", `Close tab ${tabTitle(tab)}`);
     x.onclick = (e) => { e.stopPropagation(); closeTab(tab); };
     b.append(title, x);
+    const keepable = isTemp(tab) && !ISOLATED;
+    if (keepable) {
+      const keep = Object.assign(document.createElement("button"), { textContent: "Keep", className: "tab-keep", title: "Save this tab's output to History" });
+      keep.onclick = (e) => { e.stopPropagation(); keepTab(tab); };
+      b.insertBefore(keep, x);
+    }
     b.tab = tab;
     b.onpointerdown = (e) => startTabDrag(e, b);
     b.onclick = () => { if (!tabDragged) selectTab(tab); tabDragged = false; };
@@ -1432,7 +1466,7 @@ function renderTabBar(force = false) {
     b.oncontextmenu = (e) => {
       e.preventDefault();
       const items = moveTabItems([...tab.panes], "Combine into");
-      showContextMenu(e.clientX, e.clientY, [...items, ["Close tab", () => closeTab(tab)]]);
+      showContextMenu(e.clientX, e.clientY, [...items, ...(keepable ? [["Keep tab (save its output)", () => keepTab(tab)]] : []), ["Close tab", () => closeTab(tab)]]);
     };
     host.append(b);
   });
@@ -1810,6 +1844,12 @@ function showPreferences() {
     const scope = document.createElement("input");
     scope.type = "checkbox"; scope.checked = prefs.ownScope;
     scope.onchange = () => { prefs.ownScope = scope.checked; savePrefs(); };
+    const tempFirst = document.createElement("input");
+    tempFirst.type = "checkbox"; tempFirst.checked = prefs.tempFirst;
+    tempFirst.onchange = () => { prefs.tempFirst = tempFirst.checked; savePrefs(); };
+    const noPager = document.createElement("input");
+    noPager.type = "checkbox"; noPager.checked = prefs.noPager;
+    noPager.onchange = () => { prefs.noPager = noPager.checked; savePrefs(); };
     const winShell = document.createElement("select");
     for (const [v, l] of [["powershell", "PowerShell (ls works, command list)"], ["cmd", "Command Prompt (cmd.exe, no command list)"]]) winShell.add(new Option(l, v, false, prefs.winShell === v));
     winShell.onchange = () => { prefs.winShell = winShell.value; savePrefs(); };
@@ -1909,6 +1949,8 @@ function showPreferences() {
       opt("Ctrl+click a folder or file name in the output to open it (archives are listed)", links),
       opt("Ctrl+click a package name in an install command to type that command (you press Enter)", pkg),
       opt("Closing a tab or terminal while a command runs: ask first (stop it, or keep it running in the background)", closeAsk),
+      opt("New tabs are temporary until you press Keep on the tab: closing an unkept tab, or a crash, loses its output, and it is not in History until kept (tabs opened from now on)", tempFirst),
+      opt("No pager: git log, journalctl, systemctl status, man and the like print everything at once instead of stopping at \"lines 1-37\" (terminals opened from now on; commands run with sudo still use the pager)", noPager),
       ...(IS_WIN ? [opt("Windows: shell for new terminals (applies to terminals opened from now on)", winShell)] : []),
       ...(IS_WIN ? [] : [opt("Linux: start new terminals in their own systemd scope (a runaway program is stopped without taking Digterm along; applies to terminals opened from now on)", scope)]),
       heading("Autocorrect"), opt("Commands that are not found (typos, Windows names on Linux)", fix), opt("How sure a fix must be to run by itself", fixLevel),

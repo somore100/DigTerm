@@ -17,7 +17,7 @@ export const COMMANDS = [
   ["Delete a folder", "rm -r dir", "rmdir /s dir", "Remove-Item -Recurse dir"],
   ["Make a folder", "mkdir -p a/b", "mkdir a\\b", "New-Item -ItemType Directory a\\b"],
   ["Create an empty file", "touch file", "type nul > file", "New-Item file"],
-  ["Search text in files", "grep -rn text .", "findstr /s /n text *", "Select-String -Path * -Pattern text"],
+  ["Search text in files", "grep -rn text .", "findstr /s /n text *", "Get-ChildItem -File -Recurse | Select-String -Pattern text"],
   ["Find files by name", "find . -name '*.txt'", "dir /s /b *.txt", "Get-ChildItem -Recurse -Filter *.txt"],
   ["Where is a command", "which cmd", "where cmd  or  where powershell", "Get-Command cmd"],
   ["Clear the screen", "clear", "cls", "Clear-Host (cls)"],

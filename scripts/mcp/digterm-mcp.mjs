@@ -113,14 +113,23 @@ export function scanFile(file) {
   const blocks = [];
   try {
     const buf = Buffer.alloc(1 << 20);
-    let st = 0, escPos = 0, osc = [], bPos = null, cur = null, pending = null, promptSeen = false, nextId = 1, offset = 0;
+    let st = 0, escPos = 0, osc = [], bPos = null, cur = null, pending = null, promptSeen = false, skipNl = false, nextId = 1, offset = 0;
     for (;;) {
       const n = src.read(buf, 0, buf.length, offset);
       if (n === 0) break;
       for (let i = 0; i < n; i++) {
         const b = buf[i], pos = offset + i;
-        if (st === 0) { if (b === 0x1b) { st = 1; escPos = pos; } }
-        else if (st === 1) { if (b === 0x5d) { st = 2; osc = []; } else if (b === 0x1b) escPos = pos; else st = 0; }
+        if (st === 0) {
+          if (b === 0x1b) { st = 1; escPos = pos; }
+          else if (b === 0x0a) newline(pos);
+          else if (b >= 0x20) skipNl = false;
+        }
+        else if (st === 4) { // inside ESC [ ...
+          if (b >= 0x40 && b <= 0x7e) st = 0;
+          else if (b === 0x1b) { st = 1; escPos = pos; }
+          else if (b === 0x0a) newline(pos);
+        }
+        else if (st === 1) { if (b === 0x5b) st = 4; else if (b === 0x5d) { st = 2; osc = []; } else if (b === 0x1b) escPos = pos; else st = 0; }
         else if (st === 2) {
           if (b === 0x07) { finish(pos + 1); st = 0; }
           else if (b === 0x1b) st = 3;
@@ -132,6 +141,11 @@ export function scanFile(file) {
       }
       offset += n;
     }
+    function newline(pos) { // PowerShell: the newline that only ends the typed line is not output (C marker ends with ";nl")
+      if (!skipNl) return;
+      skipNl = false;
+      if (cur) cur.start = pos + 1;
+    }
     function finish(endPos) {
       const s = Buffer.from(osc).toString("latin1");
       if (!s.startsWith("133;")) return;
@@ -142,6 +156,7 @@ export function scanFile(file) {
       else if (rest[0] === "C") {
         if (cur && !promptSeen) { cur.text = null; pending = null; return; } // several commands pasted at once: one block, echo text
         promptSeen = false;
+        skipNl = rest.split(";").includes("nl");
         cur = { id: nextId++, cmdStart: bPos ?? endPos, start: endPos, text: pending }; bPos = null; pending = null;
       }
       else if (rest[0] === "D" && cur) {

@@ -27,6 +27,8 @@ struct Session {
     killer: Box<dyn ChildKiller + Send + Sync>,
     /// Temporary tab: its run file is not part of History and is deleted when the tab closes.
     temp: bool,
+    /// Set by `pty_keep`: where this once temporary terminal's output is now saved. The reader thread reads it at the end.
+    kept: Arc<Mutex<Option<PathBuf>>>,
 }
 
 #[derive(Default)]
@@ -245,6 +247,8 @@ struct BlockStart {
 enum St {
     Normal,
     Esc,
+    /// Inside `ESC [ ...`, so its bytes are not taken for printed text.
+    Csi,
     Osc,
     OscEsc,
 }
@@ -268,6 +272,8 @@ struct Scanner {
     token: Option<String>,
     /// Command text from the latest `133;E` marker, used by the next C.
     pending_cmd: Option<String>,
+    /// The C marker ended with `;nl` (PowerShell): a newline printed before any text is not part of the output.
+    skip_nl: bool,
 }
 
 /// A random secret for one shell session (24 hex characters).
@@ -292,7 +298,7 @@ fn new_token() -> String {
 
 impl Scanner {
     fn new() -> Self {
-        Scanner { st: St::Normal, esc_pos: 0, osc: Vec::new(), cur: None, b_pos: None, prompt_seen: false, t0: None, next_id: 1, started: None, token: None, pending_cmd: None }
+        Scanner { st: St::Normal, esc_pos: 0, osc: Vec::new(), cur: None, b_pos: None, prompt_seen: false, t0: None, next_id: 1, started: None, token: None, pending_cmd: None, skip_nl: false }
     }
 
     fn with_token(token: String) -> Self {
@@ -317,14 +323,21 @@ impl Scanner {
                         self.st = St::Esc;
                         self.esc_pos = pos;
                     }
-                    b'\n' => {
-                        if let Some(c) = self.cur.as_mut() {
-                            c.2 += 1;
-                        }
+                    b'\n' => self.newline(pos),
+                    0x20.. => self.skip_nl = false,
+                    _ => {}
+                },
+                St::Csi => match b {
+                    0x40..=0x7e => self.st = St::Normal,
+                    0x1b => {
+                        self.st = St::Esc;
+                        self.esc_pos = pos;
                     }
+                    b'\n' => self.newline(pos),
                     _ => {}
                 },
                 St::Esc => match b {
+                    b'[' => self.st = St::Csi,
                     b']' => {
                         self.st = St::Osc;
                         self.osc.clear();
@@ -362,6 +375,20 @@ impl Scanner {
         }
     }
 
+    /// A newline in the output: counted, unless it is the one that only ends the typed line (see `skip_nl`).
+    fn newline(&mut self, pos: u64) {
+        let Some(c) = self.cur.as_mut() else { return };
+        if !self.skip_nl {
+            c.2 += 1;
+            return;
+        }
+        self.skip_nl = false;
+        c.1 = pos + 1;
+        if let Some(s) = self.started.as_mut().filter(|s| s.0 == c.0) {
+            s.2 = pos + 1;
+        }
+    }
+
     /// The newest command that started since the last call (None if no command started).
     fn take_started(&mut self) -> Option<(u32, u64, u64)> {
         self.started.take()
@@ -391,6 +418,7 @@ impl Scanner {
                     return;
                 }
                 self.prompt_seen = false;
+                self.skip_nl = rest.split(|&b| b == b';').any(|f| f == b"nl");
                 let cmd_start = self.b_pos.take().unwrap_or(end_pos);
                 self.cur = Some((self.next_id, end_pos, 0, cmd_start, self.pending_cmd.take()));
                 self.started = Some((self.next_id, cmd_start, end_pos));
@@ -619,6 +647,7 @@ fn pty_spawn(
     temp: Option<bool>,
     scope: Option<bool>,
     shell: Option<String>,
+    no_pager: Option<bool>,
 ) -> Result<Spawned, String> {
     let temp = temp.unwrap_or(false);
     let id = state.next_id.fetch_add(1, Ordering::Relaxed) + 1;
@@ -634,6 +663,12 @@ fn pty_spawn(
     let token = new_token();
     let mut cmd = shell_command(&shell, &shell_dir, &token, scope.unwrap_or(false))?;
     cmd.env("DIGTERM_COMMANDS", data_dir.join("mycommands.tsv"));
+    if no_pager.unwrap_or(false) {
+        // the "No pager" preference: programs that would open `less` print straight into the terminal
+        for name in ["PAGER", "GIT_PAGER", "SYSTEMD_PAGER"] {
+            cmd.env(name, "cat");
+        }
+    }
     let start_dir = cwd.filter(|d| Path::new(d).is_dir()).or_else(home_dir);
     if let Some(dir) = start_dir {
         cmd.cwd(dir);
@@ -665,9 +700,12 @@ fn pty_spawn(
     let path = runs_dir.join(format!("run-{ts}-{id}.raw"));
     let mut file = create_private(&path, true).map_err(|e| e.to_string())?;
 
+    let kept: Arc<Mutex<Option<PathBuf>>> = Arc::default();
+    let kept_end = kept.clone();
+
     state.sessions.lock().unwrap().insert(
         id,
-        Session { input, master: pair.master, run_path: path.clone(), pid, killer, temp },
+        Session { input, master: pair.master, run_path: path.clone(), pid, killer, temp, kept },
     );
 
     let path_for_end = path.clone();
@@ -728,13 +766,46 @@ fn pty_spawn(
         };
         let text = strip_ansi(&tail);
         let text: String = text.lines().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
-        if !temp && (busy || code >= 128) {
-            let _ = fs::write(end_path(&path_for_end), format!("{code}\n{}\n{text}", u8::from(busy)));
+        // written for temporary terminals too (deleted with them), so that keeping one afterwards keeps this as well
+        if busy || code >= 128 {
+            let kept = kept_end.lock().unwrap(); // held while writing, so `pty_keep` cannot run in between
+            let _ = fs::write(end_path(kept.as_ref().unwrap_or(&path_for_end)), format!("{code}\n{}\n{text}", u8::from(busy)));
         }
         let _ = app.emit("pty-exit", PtyExit { id, code, busy, tail: text });
     });
 
     Ok(Spawned { id, run_file: path.to_string_lossy().into_owned() })
+}
+
+/// Gives a temporary terminal's saved files a second name in `runs`. A hard link, not a move: the shell goes on writing
+/// into the same file and open viewers keep working. The first name disappears with the temporary folder.
+fn keep_files(run: &Path, runs: &Path) -> Result<PathBuf, String> {
+    let to = runs.join(run.file_name().ok_or("no file name")?);
+    fs::hard_link(run, &to).map_err(|e| format!("Could not keep the output: {e}"))?;
+    for (from, dest) in [(times_path(run), times_path(&to)), (end_path(run), end_path(&to))] {
+        if from.is_file() {
+            let _ = fs::hard_link(from, dest);
+        }
+    }
+    Ok(to)
+}
+
+/// Turns a temporary terminal into a normal one: everything it has printed, and will print, is part of History.
+#[tauri::command]
+fn pty_keep(app: AppHandle, state: State<'_, AppState>, id: u32) -> Result<String, String> {
+    let mut guard = state.sessions.lock().unwrap();
+    let session = guard.get_mut(&id).ok_or("no session")?;
+    if session.temp {
+        let runs = data_dir(&app)?.join("runs");
+        create_private_dir(&runs).map_err(|e| e.to_string())?;
+        let mut kept = session.kept.lock().unwrap();
+        let new = keep_files(&session.run_path, &runs)?;
+        *kept = Some(new.clone());
+        drop(kept);
+        session.run_path = new;
+        session.temp = false;
+    }
+    Ok(session.run_path.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
@@ -932,6 +1003,7 @@ fn pty_cwd(state: State<'_, AppState>, id: u32) -> Option<String> {
 }
 
 /// Parent pid and command name from the text of /proc/<pid>/stat (the name sits in parentheses and may contain spaces).
+#[cfg(any(target_os = "linux", test))]
 fn parse_stat(s: &str) -> Option<(u32, String)> {
     let open = s.find('(')?;
     let close = s.rfind(')')?;
@@ -1101,6 +1173,7 @@ fn path_info(cwd: Option<String>, names: Vec<String>) -> Vec<PathInfo> {
                 }
             };
             let mut safe = false;
+            #[cfg_attr(not(unix), allow(unused_mut))]
             let mut exec = false;
             let kind = if full.is_dir() {
                 "dir"
@@ -2864,7 +2937,7 @@ fn main() {
     }
     let app = tauri::Builder::default()
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![startup_open, pty_spawn, pty_write, pty_resize, pty_close, pty_cwd, pty_usage, log_error, read_crash_log, pty_kill, cache_size, path_info, open_path, open_url, open_mailto, system_info, clipboard_read, backend_selftest, read_text_file, write_text_file, session_len, analyze_extend, home_dir, save_commands, save_report, save_layout, load_layout, runs_usage, cleanup_runs, autoclean, autocompress, drop_empty_runs, is_isolated, open_isolated, clear_temp, list_archive, clear_unpacked, delete_runs, list_runs, scan_run, analyze_open_run, analyze_open_ranges, analyze_severity, read_block, analyze_open, analyze_close, analyze_open_text, analyze_open_file, analyze_lines, analyze_lengths, analyze_groups, analyze_patterns, analyze_pattern_lines, analyze_search])
+        .invoke_handler(tauri::generate_handler![startup_open, pty_spawn, pty_keep, pty_write, pty_resize, pty_close, pty_cwd, pty_usage, log_error, read_crash_log, pty_kill, cache_size, path_info, open_path, open_url, open_mailto, system_info, clipboard_read, backend_selftest, read_text_file, write_text_file, session_len, analyze_extend, home_dir, save_commands, save_report, save_layout, load_layout, runs_usage, cleanup_runs, autoclean, autocompress, drop_empty_runs, is_isolated, open_isolated, clear_temp, list_archive, clear_unpacked, delete_runs, list_runs, scan_run, analyze_open_run, analyze_open_ranges, analyze_severity, read_block, analyze_open, analyze_close, analyze_open_text, analyze_open_file, analyze_lines, analyze_lengths, analyze_groups, analyze_patterns, analyze_pattern_lines, analyze_search])
         .build(tauri::generate_context!())
         .expect("error while building Digterm");
     app.run(|app, event| {
@@ -2913,6 +2986,34 @@ mod tests {
             base += part.len() as u64;
         }
         out
+    }
+
+    #[test]
+    fn scanner_drops_the_newline_before_powershell_output() {
+        let data = b"\x1b]133;C;nl\x07\x1b[?25l\r\nhi\r\n\x1b]133;D;0\x07";
+        let mut s = Scanner::new();
+        let mut got = Vec::new();
+        s.feed(data, 0, &mut |b| got.push(b));
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].lines, 1);
+        assert_eq!(&data[got[0].start as usize..got[0].end as usize], b"hi\r\n");
+    }
+
+    #[test]
+    fn keeping_a_temporary_run_follows_later_output() {
+        let dir = std::env::temp_dir().join(format!("dt-keep-test-{}", std::process::id()));
+        let (tmp, runs) = (dir.join("tmp"), dir.join("runs"));
+        fs::create_dir_all(&tmp).unwrap();
+        fs::create_dir_all(&runs).unwrap();
+        let run = tmp.join("run-1-1.raw");
+        fs::write(&run, "one\n").unwrap();
+        fs::write(times_path(&run), "0\t1\n").unwrap();
+        let kept = keep_files(&run, &runs).unwrap();
+        fs::OpenOptions::new().append(true).open(&run).unwrap().write_all(b"two\n").unwrap();
+        fs::remove_dir_all(&tmp).unwrap();
+        assert_eq!(fs::read_to_string(&kept).unwrap(), "one\ntwo\n");
+        assert!(times_path(&kept).is_file());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

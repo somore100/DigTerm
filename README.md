@@ -79,6 +79,14 @@ Documentation: [features](docs/features/) · [keyboard shortcuts](docs/keyboard-
   in the history and is unpacked when you open it. Open terminals are never touched. Commands show the time they started.
 
 **Workflow helpers** (all optional; the ones that change behaviour are off by default)
+- **Temporary until kept** (Preferences, off by default): new tabs start temporary (marked `◌`). **Keep** on the tab
+  saves its output to History, including what already ran. Closing an unkept tab, or a crash, loses that output, and
+  History and the MCP server do not see it before it is kept. (*Menu → New temporary tab* gives one such tab without
+  the option.)
+- **No pager** (Preferences, off by default): `git log`, `journalctl`, `systemctl status`, `man` and similar print
+  everything at once instead of opening `less` (the `lines 1-37` screen you leave with `q`). It sets `PAGER`,
+  `GIT_PAGER` and `SYSTEMD_PAGER` to `cat` in terminals opened from then on. `sudo` normally drops these, so use
+  `sudo journalctl --no-pager`; a shell start-up file that sets its own pager also wins.
 - **Autocorrect** (Preferences, off by default): after "command not found", offer a fix for typos (`gti` → `git`) or
   a translation (`cls` → `clear`, `ls` → `dir` on Windows); in aggressive mode it runs harmless fixes by itself.
 - **Run commands one by one** (menu): paste several commands; each is sent only after the previous one has finished,

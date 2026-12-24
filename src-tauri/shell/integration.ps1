@@ -35,8 +35,16 @@ try {
         $e = [char]27; $b = [char]7
         $c = $line
         if ($c.Length -gt 2000) { $c = $c.Substring(0, 2000) }
-        $c = $c.Replace('%', '%25').Replace(';', '%3B').Replace("`r", '').Replace("`n", '%0A').Replace([string]$e, '%1B').Replace([string]$b, '%07')
-        [Console]::Out.Write("$e]133;E;$c;$($global:__dt_tok)$b$e]133;C;$($global:__dt_tok)$b")
+        # Sent as plain ASCII (%XX of the UTF-8 bytes): the console's code page would turn letters such as S-caron into S.
+        $sb = New-Object System.Text.StringBuilder
+        foreach ($by in [System.Text.Encoding]::UTF8.GetBytes($c)) {
+          if ($by -eq 13) { continue }
+          if ($by -lt 32 -or $by -ge 127 -or $by -eq 37 -or $by -eq 59) { [void]$sb.AppendFormat('%{0:X2}', $by) }
+          else { [void]$sb.Append([char]$by) }
+          if ($sb.Length -ge 7800) { break }
+        }
+        # "nl": PowerShell prints the newline after Enter only later, so it is not part of the output.
+        [Console]::Out.Write("$e]133;E;$($sb.ToString());$($global:__dt_tok)$b$e]133;C;$($global:__dt_tok);nl$b")
       }
       [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
     }
