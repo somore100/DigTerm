@@ -270,6 +270,8 @@ struct Scanner {
     /// markers without it are ignored. Without this, any program output (cat, curl, an ssh banner) could print fake
     /// markers and pass itself off as a finished command. `None` accepts every marker (saved history, tests).
     token: Option<String>,
+    /// Saved output without a `.token` file: the first prompt marker's secret becomes `token`.
+    learn: bool,
     /// Command text from the latest `133;E` marker, used by the next C.
     pending_cmd: Option<String>,
     /// The C marker ended with `;nl` (PowerShell): a newline printed before any text is not part of the output.
@@ -298,11 +300,21 @@ fn new_token() -> String {
 
 impl Scanner {
     fn new() -> Self {
-        Scanner { st: St::Normal, esc_pos: 0, osc: Vec::new(), cur: None, b_pos: None, prompt_seen: false, t0: None, next_id: 1, started: None, token: None, pending_cmd: None, skip_nl: false }
+        Scanner { st: St::Normal, esc_pos: 0, osc: Vec::new(), cur: None, b_pos: None, prompt_seen: false, t0: None, next_id: 1, started: None, token: None, learn: false, pending_cmd: None, skip_nl: false }
     }
 
     fn with_token(token: String) -> Self {
         Scanner { token: Some(token), ..Scanner::new() }
+    }
+
+    /// For saved output, so that text a program printed cannot pass itself off as a command. `saved` is the session's
+    /// secret from `run-*.token`. Without that file (older sessions) the first prompt's secret is used: the shell
+    /// prints it before anything the user runs.
+    fn for_history(saved: Option<String>) -> Self {
+        match saved {
+            Some(t) => Scanner::with_token(t),
+            None => Scanner { learn: true, ..Scanner::new() },
+        }
     }
 
     /// True when a marker (the bytes after `133;`) carries this session's token, or no token is required.
@@ -396,6 +408,10 @@ impl Scanner {
 
     fn finish(&mut self, end_pos: u64, emit: &mut impl FnMut(Block)) {
         let Some(rest) = self.osc.strip_prefix(b"133;") else { return };
+        if self.learn && rest.first() == Some(&b'A') {
+            self.learn = false;
+            self.token = rest.split(|&b| b == b';').nth(1).filter(|t| !t.is_empty()).map(|t| String::from_utf8_lossy(t).into_owned());
+        }
         if !self.marker_ok(rest) {
             return;
         }
@@ -478,6 +494,12 @@ fn scope_works() -> bool {
                 .status()
                 .map_or(false, |s| s.success())
     })
+}
+
+/// Shells that get an integration script (see `shell_command`); only their markers count.
+fn has_integration(shell: &str) -> bool {
+    let name = Path::new(shell).file_name().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+    matches!(name.trim_end_matches(".exe"), "powershell" | "pwsh" | "bash" | "zsh")
 }
 
 /// Writes the integration script for known shells and returns the command to launch.
@@ -699,6 +721,11 @@ fn pty_spawn(
     let ts = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let path = runs_dir.join(format!("run-{ts}-{id}.raw"));
     let mut file = create_private(&path, true).map_err(|e| e.to_string())?;
+    // The secret is kept next to the output so History can check it (the output holds it anyway, in every marker).
+    // Empty for a shell without integration: then nothing it prints counts as a command.
+    if let Ok(mut f) = create_private(&token_path(&path), true) {
+        let _ = f.write_all(if has_integration(&shell) { token.as_bytes() } else { b"" });
+    }
 
     let kept: Arc<Mutex<Option<PathBuf>>> = Arc::default();
     let kept_end = kept.clone();
@@ -782,7 +809,7 @@ fn pty_spawn(
 fn keep_files(run: &Path, runs: &Path) -> Result<PathBuf, String> {
     let to = runs.join(run.file_name().ok_or("no file name")?);
     fs::hard_link(run, &to).map_err(|e| format!("Could not keep the output: {e}"))?;
-    for (from, dest) in [(times_path(run), times_path(&to)), (end_path(run), end_path(&to))] {
+    for (from, dest) in [(times_path(run), times_path(&to)), (end_path(run), end_path(&to)), (token_path(run), token_path(&to))] {
         if from.is_file() {
             let _ = fs::hard_link(from, dest);
         }
@@ -1575,6 +1602,11 @@ fn times_path(run: &Path) -> PathBuf {
     end_path(run).with_extension("times")
 }
 
+/// The marker secret of a saved session: `run-*.token` (see `Scanner::for_history`).
+fn token_path(run: &Path) -> PathBuf {
+    end_path(run).with_extension("token")
+}
+
 fn read_times(run: &Path) -> HashMap<u64, u64> {
     let mut m = HashMap::new();
     if let Ok(t) = fs::read_to_string(times_path(run)) {
@@ -1588,10 +1620,11 @@ fn read_times(run: &Path) -> HashMap<u64, u64> {
     m
 }
 
-/// Deletes the small files kept next to a saved session (the end note and the start times).
+/// Deletes the small files kept next to a saved session (the end note, the start times and the marker secret).
 fn remove_sidecars(run: &Path) {
     let _ = fs::remove_file(end_path(run));
     let _ = fs::remove_file(times_path(run));
+    let _ = fs::remove_file(token_path(run));
 }
 
 /// Short text for History when the shell did not end quietly: (summary, last output). None for a normal exit.
@@ -1905,8 +1938,12 @@ async fn autocompress(app: AppHandle, state: State<'_, AppState>, older_secs: u6
 async fn scan_run(app: AppHandle, name: String) -> Result<Vec<(Block, String)>, String> {
     let path = plain_run_path(&app, &name)?;
     let times = read_times(&data_dir(&app)?.join("runs").join(&name));
+    let token = fs::read_to_string(token_path(&data_dir(&app)?.join("runs").join(&name))).ok().map(|t| t.trim().to_string());
+    if token.as_deref() == Some("") {
+        return Ok(Vec::new()); // a shell without integration
+    }
     let mut f = File::open(&path).map_err(|e| e.to_string())?;
-    let mut scanner = Scanner::new();
+    let mut scanner = Scanner::for_history(token);
     let mut blocks = Vec::new();
     let mut buf = vec![0u8; 1 << 20];
     let mut offset = 0u64;
@@ -2949,6 +2986,23 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn saved_output_cannot_fake_commands() {
+        // one real command (markers with the secret), which prints markers that cannot have it
+        let data = b"\x1b]133;A;tok\x07$ \x1b]133;B;tok\x07cat f\r\n\x1b]133;C;tok\x07\x1b]133;D;0\x07\x1b]133;C\x07x\n\x1b]133;D;0\x07\x1b]133;D;0;tok\x07";
+        for saved in [Some("tok".to_string()), None] {
+            let mut s = super::Scanner::for_history(saved);
+            let mut lines = Vec::new();
+            s.feed(data, 0, &mut |b| lines.push(b.lines));
+            assert_eq!(lines, vec![1]);
+        }
+        // sessions saved before there were secrets still work
+        let mut old = super::Scanner::for_history(None);
+        let mut n = 0;
+        old.feed(b"\x1b]133;A\x07$ \x1b]133;C\x07x\n\x1b]133;D;0\x07", 0, &mut |_| n += 1);
+        assert_eq!(n, 1);
+    }
+
     #[test]
     fn parse_stat_handles_names_with_spaces_and_parens() {
         assert_eq!(parse_stat("42 (bash) S 7 42 42 0 -1"), Some((7, "bash".into())));

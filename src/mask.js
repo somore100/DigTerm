@@ -28,8 +28,25 @@ export function saveMask(m) {
   try { localStorage.setItem(KEY, JSON.stringify(m)); } catch {}
 }
 
-const ID = String.raw`[A-Za-z0-9_.-]*`;
 const SECRET_KEY = String.raw`(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|authorization|credential|account[_-]?key|client[_-]?secret|shared[_-]?access[_-]?key|session[_-]?key|signing[_-]?key|encryption[_-]?key|auth[_-]?token|refresh[_-]?token)`;
+
+const KEYWORD = new RegExp(SECRET_KEY, "i");
+const ASSIGN = /(["']?\s*[:=]\s*)(?!(?:Bearer|Basic)\b)("[^"]*"|'[^']*'|[^\s,;&]+)/y;
+
+// name=value and "name": value, where the name holds a secret word. Written as a walk over the words: one regular
+// expression for the whole thing takes seconds on a long line.
+function maskAssignments(t) {
+  let out = "", done = 0;
+  for (const m of t.matchAll(/[A-Za-z0-9_.-]+/g)) {
+    if (m.index < done || !KEYWORD.test(m[0])) continue;
+    ASSIGN.lastIndex = m.index + m[0].length;
+    const a = ASSIGN.exec(t);
+    if (!a) continue;
+    out += `${t.slice(done, m.index)}${m[0]}${a[1]}<secret>${a[2].replace(/[^\n]/g, "")}`; // a quoted value can span lines
+    done = ASSIGN.lastIndex;
+  }
+  return out + t.slice(done);
+}
 
 export function maskText(text, o = MASK_DEFAULTS) {
   const labels = { ip: new Map(), email: new Map(), mac: new Map() };
@@ -43,21 +60,22 @@ export function maskText(text, o = MASK_DEFAULTS) {
 
   if (o.secrets) {
     t = t.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, "<private key>");
-    t = t.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)([^\s:@\/]+):([^\s@\/]+)@/gi, "$1<user>:<secret>@"); // user:password@host
-    t = t.replace(new RegExp(String.raw`\b(${ID}${SECRET_KEY}${ID})(["']?\s*[:=]\s*)(?!(?:Bearer|Basic)\b)("[^"]*"|'[^']*'|[^\s,;&]+)`, "gi"), "$1$2<secret>");
-    t = t.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]{8,}/gi, "$1 <secret>");
+    t = t.replace(/(?<=[a-z0-9+.-]:\/\/)([^\s:@\/]+):([^\s@\/]+)@/gi, "<user>:<secret>@"); // user:password@host
+    t = maskAssignments(t);
+    t = t.replace(/\b(Bearer|Basic)(\s+)[A-Za-z0-9._~+\/=-]{8,}/gi, "$1$2<secret>");
     t = t.replace(/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, "<secret>");
     t = t.replace(/\bAKIA[0-9A-Z]{16}\b|\bxox[baprs]-[A-Za-z0-9-]{10,}\b|\bsk-[A-Za-z0-9_-]{20,}\b/g, "<secret>");
-    t = t.replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, "<secret>"); // JWT
+    // the upper limit keeps a long line of near-misses from taking seconds
+    t = t.replace(/\beyJ[A-Za-z0-9_-]{8,16000}\.[A-Za-z0-9_-]{8,16000}\.[A-Za-z0-9_-]{8,16000}\b/g, "<secret>"); // JWT
     // more token shapes: Google, GitLab, npm, Stripe, Slack webhooks, Hugging Face, SendGrid, Anthropic/OpenAI style keys with dashes
     t = t.replace(/\bAIza[0-9A-Za-z_-]{35}\b|\bglpat-[A-Za-z0-9_-]{20,}\b|\bnpm_[A-Za-z0-9]{36}\b|\b[rs]k_(?:live|test)_[A-Za-z0-9]{16,}\b|\bhf_[A-Za-z0-9]{30,}\b|\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b/g, "<secret>");
     t = t.replace(/(hooks\.slack\.com\/services\/)[A-Za-z0-9\/]+/gi, "$1<secret>");
     // headers that carry credentials: the whole value goes
-    t = t.replace(/^(\s*(?:Set-Cookie|Cookie|Proxy-Authorization|X-Api-Key|X-Auth-Token|X-Amz-Security-Token)\s*:\s*).+$/gim, "$1<secret>");
+    t = t.replace(/^([ \t]*(?:Set-Cookie|Cookie|Proxy-Authorization|X-Api-Key|X-Auth-Token|X-Amz-Security-Token)[ \t]*:[ \t]*).+$/gim, "$1<secret>");
     // command-line forms: --password hunter2, --token=abc, curl -u user:pass, mysql -phunter2
     t = t.replace(/(\s--(?:password|passwd|pass|token|secret|api-?key|access-?key|client-secret|auth-token)(?:=|\s+))(?!-)("[^"]*"|'[^']*'|\S+)/gi, "$1<secret>");
     t = t.replace(/(\bcurl\b[^\n]*?\s(?:-u|--user)\s+)("[^"]*"|'[^']*'|\S+)/gi, "$1<secret>");
-    t = t.replace(/(\bmysql\w*\b[^\n]*?\s-p)(?=\S)(\S+)/g, "$1<secret>");
+    t = t.replace(/(\bmysql\w*\b[^\n]*?\s-p)(?=\S)("[^"\n]*"|'[^'\n]*'|\S+)/g, "$1<secret>");
     // secrets in the query part of a URL
     t = t.replace(/([?&](?:key|sig|signature|auth|code|session|sessionid|sid)=)[^&\s#]+/gi, "$1<secret>");
   }

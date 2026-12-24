@@ -1220,6 +1220,71 @@ if (process.platform !== "win32") {
   check(globalThis.__calls.some(([c, a]) => c === "pty_close" && a.id === sid2), "Stop and close ends the command");
 }
 
+// quoting a path for the shell it is typed into
+{
+  const { quotePath, cleanPaste } = await import("../../src/shelltext.js");
+  const { quoteValue } = await import("../../src/launchers.js");
+  check(quotePath("C:\\a\\$(calc)\\it's \u2019x", "powershell") === "'C:\\a\\$(calc)\\it''s \u2019\u2019x'", "PowerShell gets single quotes, with every kind of single quote doubled");
+  check(quotePath("C:\\a b", "cmd") === '"C:\\a b"' && quotePath("/a/it's", "sh") === "'/a/it'\\''s'", "cmd and Unix shells keep their own quoting");
+  check(quoteValue("$(calc)", "", true) === "'$(calc)'" && quoteValue("$(calc)", '"', true) === "`$(calc)" && quoteValue("a'; calc; '", "'", true) === "a''; calc; ''" && quoteValue("@x", "", true) === "'@x'", "button input cannot run anything in PowerShell");
+  check(quoteValue("a & calc", "'", true, "cmd") === '"a & calc"' && quoteValue("a & calc", '"', true, "cmd") === "a & calc", "button input stays one argument in cmd");
+  check(cleanPaste("a\x1b[201~\r\nb\tc\x03\x9b") === "a[201~\r\nb\tc", "pasted text loses control characters but keeps tabs and line ends");
+}
+
+// pasting is cleaned, and nothing is typed into a program that is running
+{
+  chord("KeyT", "T", { ctrlKey: true, shiftKey: true });
+  await wait(60);
+  const sid = globalThis.__lastSpawnId;
+  const term = globalThis.__terms.at(-1);
+  const host = document.querySelector(".pane.focused .pane-term");
+  const paste = new w.Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(paste, "clipboardData", { value: { getData: () => "echo safe\x1b[201~\necho more" } });
+  host.dispatchEvent(paste);
+  check(paste.defaultPrevented && globalThis.__pasted.at(-1) === "echo safe[201~\necho more", "a keyboard paste cannot end the paste early");
+
+  const typed = () => globalThis.__calls.filter(([c, a]) => c === "pty_write" && a.id === sid).length;
+  const start = (id) => globalThis.__events["pty-block-start"]({ payload: { session: sid, id, cmd_start: id * 10, start: id * 10 + 1 } });
+  const done = (id, extra = {}) => globalThis.__events["pty-block"]({ payload: { session: sid, id, cmd_start: id * 10, start: id * 10 + 1, end: id * 10 + 2, lines: 1, exit: 0, ms: 5, ...extra } });
+
+  globalThis.__rows = { 0: "sudo dnf install htop" };
+  document.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Control", bubbles: true }));
+  let link = null;
+  for (const provider of term.links) await provider.provideLinks(1, (l) => { link = l?.find((x) => x.text === "htop") ?? link; });
+  check(link, "a package name in an install command is a link while Ctrl is down");
+  let n = typed();
+  await start(1);
+  link?.activate({ ctrlKey: true });
+  check(typed() === n, "a package click types nothing while a command runs");
+  await done(1);
+  link?.activate({ ctrlKey: true });
+  check(typed() === n + 1, "a package click types the command at the prompt");
+  document.dispatchEvent(new w.KeyboardEvent("keyup", { key: "Control", bubbles: true }));
+  globalThis.__rows = undefined;
+
+  const setFix = (value) => {
+    document.getElementById("menu-btn").click();
+    [...document.querySelectorAll("#menu button")].find((b) => b.textContent.startsWith("Preferences")).click();
+    const select = [...document.querySelectorAll("#dialog-host select")].find((x) => [...x.options].some((o) => o.value === "aggressive"));
+    select.value = value;
+    select.dispatchEvent(new w.Event("change"));
+    document.querySelector("#dialog-host header button").click();
+  };
+  setFix("passive");
+  await done(2, { exit: 127, command: "gti status" });
+  await wait(20);
+  const run = [...document.querySelectorAll(".fix-hint button")].at(-1);
+  check(run, "a mistyped command gets a Run button");
+  n = typed();
+  await start(3);
+  run?.click();
+  check(typed() === n && run?.isConnected, "Run types nothing while a command runs, and stays");
+  await done(3);
+  run?.click();
+  check(typed() === n + 1 && !run?.isConnected, "Run works once the terminal is free");
+  setFix("off");
+}
+
 if (problems.length) {
   console.error(`UI smoke test FAILED (${problems.length}):\n` + problems.join("\n---\n"));
   process.exit(1);

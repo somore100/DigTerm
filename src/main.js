@@ -28,6 +28,7 @@ import { toast, copiedToast } from "./toast.js";
 import { showContextMenu } from "./ctxmenu.js";
 import { renderFeedbackForm } from "./feedback.js";
 import { cwdForLine } from "./folders.js";
+import { quotePath, cleanPaste } from "./shelltext.js";
 import feedbackConfig from "../feedback.json"; // {to, endpoint}: the relay address is configuration, never a secret
 
 const $ = (id) => document.getElementById(id);
@@ -190,7 +191,9 @@ window.addEventListener("blur", () => { ctrlHeld = false; });
 
 const IS_WIN = /Windows/i.test(navigator.userAgent);
 const CONTROL = /[\x00-\x1f\x7f]/; // typed into the shell, these would act as keystrokes (Ctrl+C, Enter...)
-const shellQuote = (p) => (IS_WIN ? `"${p}"` : `'${p.replaceAll("'", "'\\''")}'`);
+// winShell: the Windows shell of the terminal the text goes to ("powershell" or "cmd"); unused elsewhere
+const shellKind = (winShell) => (!IS_WIN ? "sh" : winShell === "cmd" ? "cmd" : "powershell");
+const shellQuote = (p, winShell) => quotePath(p, shellKind(winShell));
 
 // strips quotes and the markers `ls -F` appends (/ * @ = |) from a word of terminal output
 const cleanName = (w) => w.replace(/^(['"])(.*)\1$/, "$2").replace(/[/*@=|]+$/, "");
@@ -230,7 +233,8 @@ function openTarget(pane, info, action) {
   if (CONTROL.test(info.path)) return toast("That name contains control characters, so it is not typed into the shell", 3500);
   if (pane.running) return toast("A command is still running in this terminal", 3000); // typing now would go into that program
   // "catv" shows control characters as ^X instead of letting them change the terminal's state
-  const cmd = action === "cd" ? `cd -- ${shellQuote(info.path)}${pane.folderMode && !IS_WIN ? " && ls" : ""}` : action === "catv" ? `cat -v -- ${shellQuote(info.path)}` : `${IS_WIN ? "type" : "cat --"} ${shellQuote(info.path)}`;
+  const quoted = shellQuote(info.path, pane.winShell);
+  const cmd = action === "cd" ? `cd -- ${quoted}${pane.folderMode && !IS_WIN ? " && ls" : ""}` : action === "catv" ? `cat -v -- ${quoted}` : `${IS_WIN ? "type" : "cat --"} ${quoted}`;
   invoke("pty_write", { id: pane.id, data: `${CLEAR_LINE}${IS_WIN ? cmd.replace("cd -- ", "cd ") : cmd}\r` }); // Ctrl+U clears what was typed
   pane.term.focus();
 }
@@ -242,7 +246,7 @@ function runInTerminal({ path, exec, text }) {
   const pane = activePane;
   if (!pane || pane.id === null) return toast("No terminal to run it in");
   if (pane.running) return toast("A command is still running in this terminal");
-  const cmd = path ? runCommand(path, !!exec, IS_WIN, shellQuote) : runnableSelection(text);
+  const cmd = path ? runCommand(path, !!exec, IS_WIN, (p) => shellQuote(p, pane.winShell)) : runnableSelection(text);
   if (!cmd) return toast("Digterm does not know how to run that");
   if (CONTROL.test(cmd)) return toast("That contains control characters, so it is not typed");
   invoke("pty_write", { id: pane.id, data: `${CLEAR_LINE}${cmd}\r` });
@@ -370,6 +374,23 @@ class Pane {
       setPaneFont(this, this.font + (e.deltaY < 0 ? 1 : -1));
     }, { passive: false });
     this.el.addEventListener("mousedown", () => focusPane(this));
+    // keyboard and middle-click paste: caught before xterm sees it, so the text can be cleaned first
+    this.termEl.addEventListener("paste", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.paste(e.clipboardData?.getData("text/plain") ?? "");
+    }, true);
+  }
+
+  paste(text) {
+    const clean = cleanPaste(text);
+    if (clean) this.term.paste(clean);
+  }
+
+  // Something Digterm would type now would go into the running program instead of the prompt.
+  busy() {
+    if (this.running) toast("A command is still running in this terminal", 3000);
+    return !!this.running;
   }
 
   buildFindBar() {
@@ -452,7 +473,7 @@ class Pane {
         const lines = parseLines(l.commands);
         if (l.where !== "current") return runLauncher(l);
         if (lines.some((x) => inputParts(x, IS_WIN).length > 1)) return toast("That button asks for input: run it yourself from the button strip", 5000);
-        this.enqueue(l.cwd ? [`cd ${IS_WIN ? `"${l.cwd}"` : `-- ${shellQuote(l.cwd)}`}`, ...lines] : lines, true);
+        this.enqueue(l.cwd ? [`cd ${IS_WIN ? "" : "-- "}${shellQuote(l.cwd, this.winShell)}`, ...lines] : lines, true);
       };
       const no = Object.assign(document.createElement("button"), { textContent: "No" });
       no.onclick = closeDialog;
@@ -473,6 +494,7 @@ class Pane {
     };
     this.sent = { rows: this.term.rows, cols: this.term.cols };
     this.temp = !!this.tab.temp; // output not kept (until Keep)
+    this.winShell = IS_WIN ? prefs.winShell : undefined; // the preference can change later; this terminal keeps its shell
     const info = await invoke("pty_spawn", {
       onData,
       rows: this.term.rows,
@@ -481,7 +503,7 @@ class Pane {
       temp: this.temp,
       scope: !!prefs.ownScope && !IS_WIN,
       noPager: !!prefs.noPager,
-      shell: IS_WIN ? prefs.winShell : undefined,
+      shell: this.winShell,
     });
     this.id = info.id;
     this.runFile = info.run_file;
@@ -580,7 +602,7 @@ class Pane {
           range: { start: { x: c.x1, y }, end: { x: c.x2, y } },
           text: c.name,
           activate: (e) => {
-            if (!e.ctrlKey && !e.metaKey) return;
+            if ((!e.ctrlKey && !e.metaKey) || this.busy()) return;
             invoke("pty_write", { id: this.id, data: `${CLEAR_LINE}${c.cmd}` }); // Ctrl+U clears what was typed; no Enter
             this.term.focus();
             toast(`Typed: ${c.cmd}. Press Enter to install.`, 5000);
@@ -594,14 +616,14 @@ class Pane {
       const cwd = cwdForLine(this.marks, this.targetLine ?? Infinity, this.cwd);
       const selected = this.term.getSelection();
       e.preventDefault();
-      const items = [["Paste", () => readClipboard().then((t) => t && this.term.paste(t)).catch(pasteFailed)]];
+      const items = [["Paste", () => readClipboard().then((t) => this.paste(t)).catch(pasteFailed)]];
       let info = null;
       if (name && this.id !== null) {
         try { info = (await lookup([name], cwd))[0]; } catch {}
       }
       if (info?.kind === "url") items.push(["Open in browser", () => openTarget(this, info, "browser")]);
       if (info?.kind === "dir") items.push(["Open folder here (cd)", () => openTarget(this, info, "cd")], ["Open in file manager", () => openTarget(this, info, "default")]);
-      if ((info?.kind === "text" || info?.kind === "file") && runCommand(info.path, info.exec, IS_WIN, shellQuote)) items.push(["Run in terminal", () => runInTerminal({ path: info.path, exec: info.exec })]);
+      if ((info?.kind === "text" || info?.kind === "file") && runCommand(info.path, info.exec, IS_WIN, (p) => shellQuote(p, this.winShell))) items.push(["Run in terminal", () => runInTerminal({ path: info.path, exec: info.exec })]);
       if (info?.kind === "text") items.push(["Open in Digterm viewer", () => openTarget(this, info, "viewer")], ...(info.safe ? [["Show in terminal (cat)", () => openTarget(this, info, "cat")]] : IS_WIN ? [] : [["Show in terminal safely (cat -v)", () => openTarget(this, info, "catv")]]), ["Open with default app", () => openTarget(this, info, "default")], ["Show in file manager", () => openTarget(this, info, "reveal")]);
       if (info?.kind === "file" && ARCHIVE.test(info.path)) items.push(["List archive contents", () => openTarget(this, info, "list")]);
       if (info?.kind === "file") items.push(["Open with default app", () => openTarget(this, info, "default")], ["Show in file manager", () => openTarget(this, info, "reveal")]);
@@ -871,11 +893,12 @@ class Pane {
     const s = suggest(cmd, IS_WIN);
     if (!s || s.confidence < LEVELS.low) return;
     const run = (enter = true) => {
-      if (this.id === null) return;
+      if (this.id === null || this.busy()) return false;
       invoke("pty_write", { id: this.id, data: `${CLEAR_LINE}${s.fixed}${enter ? "\r" : ""}` }); // Ctrl+U clears what was typed
       this.term.focus();
+      return true;
     };
-    const sure = s.confidence >= LEVELS[prefs.autoFixLevel] && b.id === this.doneId;
+    const sure = s.confidence >= LEVELS[prefs.autoFixLevel] && b.id === this.doneId && !this.running && !this.queue; // never by itself while something else runs
     const auto = prefs.autoFix === "aggressive" && s.safe && sure;
     const prefill = prefs.autoFix === "prefill" && sure && !s.risky;
     const hint = document.createElement("span");
@@ -891,7 +914,7 @@ class Pane {
     } else {
       const btn = document.createElement("button");
       btn.textContent = "Run";
-      btn.onclick = () => { run(); hint.remove(); };
+      btn.onclick = () => { if (run()) hint.remove(); };
       hint.append(s.kind === "translate" ? "Here that is: " : "Did you mean: ", code, " ", btn);
     }
     info.append(hint);
@@ -2202,13 +2225,17 @@ function runLauncher(l) {
   if (CONTROL.test(l.cwd)) return toast("The folder of this button contains control characters");
   // checked before anything is asked, so nothing typed into the input boxes gets thrown away
   if ((l.where === "tab" || l.where === "split") && launcherBusy(l)) { selectTab(old.tab); focusPane(old); return; } // already running in its own tab or pane: show it
-  if (l.where === "current" && activePane?.running) return toast("A command is still running in this terminal");
-  if (lines.some((line) => inputParts(line, IS_WIN).length > 1)) return askInputs(l.name, lines, l.where === "paste" ? "Type it" : "Run", (filled) => startLauncher(l, filled));
+  if ((l.where === "current" || l.where === "paste") && activePane?.running) return toast("A command is still running in this terminal");
+  if (lines.some((line) => inputParts(line, IS_WIN).length > 1)) {
+    // input values are quoted for the shell they go to: the active terminal's, or the one a new terminal gets
+    const winShell = l.where === "current" || l.where === "paste" ? activePane?.winShell : prefs.winShell;
+    return askInputs(l.name, lines, l.where === "paste" ? "Type it" : "Run", shellKind(winShell), (filled) => startLauncher(l, filled));
+  }
   return startLauncher(l, lines);
 }
 
 // The command with its input boxes in place. Tab goes to the next box, Enter finishes. Boxes with the same hint share one value.
-function askInputs(title, lines, action, done) {
+function askInputs(title, lines, action, kind, done) {
   openDialog(title, (body) => {
     const form = document.createElement("form");
     const boxes = [];
@@ -2239,7 +2266,7 @@ function askInputs(title, lines, action, done) {
       e.preventDefault();
       const empty = boxes.find((b) => !b.value);
       if (empty) { warn.textContent = "Fill in every box."; return empty.focus(); }
-      const filled = rows.map((parts) => parts.map((p) => (typeof p === "string" ? p : quoteValue(p.box.value, p.quote, IS_WIN))));
+      const filled = rows.map((parts) => parts.map((p) => (typeof p === "string" ? p : quoteValue(p.box.value, p.quote, IS_WIN, kind))));
       if (filled.some((parts) => parts.includes(null))) return void (warn.textContent = "A value contains a character that cannot be passed safely.");
       closeDialog();
       done(filled.map((parts) => parts.join("")));
@@ -2253,8 +2280,8 @@ function askInputs(title, lines, action, done) {
 async function startLauncher(l, lines) {
   if (l.where === "paste") { // like a snippet: the text is typed at the prompt of whatever terminal is active, not run, and can be used again anywhere
     const p = activePane;
-    if (!p || p.id === null) return;
-    const text = [...(l.cwd ? [`cd ${IS_WIN ? `"${l.cwd}"` : `-- ${shellQuote(l.cwd)}`}`] : []), ...lines].join(IS_WIN ? " & " : " && ");
+    if (!p || p.id === null || p.busy()) return;
+    const text = [...(l.cwd ? [`cd ${IS_WIN ? "" : "-- "}${shellQuote(l.cwd, p.winShell)}`] : []), ...lines].join(IS_WIN ? " & " : " && ");
     if (CONTROL.test(text)) return toast("That text contains control characters, so it is not typed");
     invoke("pty_write", { id: p.id, data: `${CLEAR_LINE}${text}` }); // Ctrl+U clears what was typed; no Enter
     p.term.focus();
@@ -2265,7 +2292,7 @@ async function startLauncher(l, lines) {
   if (l.where === "current") {
     pane = activePane;
     if (!pane || pane.id === null || pane.running) return toast("A command is still running in this terminal");
-    if (l.cwd) lines.unshift(`cd ${IS_WIN ? `"${l.cwd}"` : `-- ${shellQuote(l.cwd)}`}`);
+    if (l.cwd) lines.unshift(`cd ${IS_WIN ? "" : "-- "}${shellQuote(l.cwd, pane.winShell)}`);
   } else if (l.where === "split" && activeTab) {
     pane = await addPane(activeTab, base);
   } else {

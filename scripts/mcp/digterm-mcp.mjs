@@ -65,16 +65,28 @@ export function stripAnsi(buf) {
   }).join("\n");
 }
 
-/** Best-effort hiding of things that look like secrets. It cannot catch everything. */
+const LINE_CAP = 200000; // a longer line is cut before the patterns run over it
+// Cuts at a separator, so a token is never left half there for the patterns to miss.
+function cutLine(l) {
+  if (l.length <= LINE_CAP) return l;
+  let i = LINE_CAP;
+  while (i > 0 && !/[\s,;&{}]/.test(l[i - 1])) i--;
+  return `${l.slice(0, i)} …[line cut]`;
+}
+
+/**
+ * Best-effort hiding of things that look like secrets. It cannot catch everything.
+ * Give it the whole text first, and only then search, page, cut or quote the result: a piece of a secret is not
+ * recognised. The number of lines stays the same.
+ */
 export function redact(text) {
   if (process.env.DIGTERM_MCP_REDACT === "0") return text;
   const first = text
-    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, "[hidden private key]")
-    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/gi, "Bearer [hidden]");
-  // the shared patterns (tokens, keys, JWTs, user:password@host, Basic auth, password=... and "password": "...");
-  // very long lines are cut first, because the patterns are slower on them
-  const lines = first.split("\n").map((l) => (l.length > 20000 ? `${l.slice(0, 20000)} …[line cut]` : l));
-  return maskText(lines.join("\n"), { on: true, secrets: true, ips: false, emails: false, users: false, macs: false });
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, (key) =>
+      key.split("\n").map((l, i, all) => (l === "" && i === all.length - 1 ? "" : "[hidden private key]")).join("\n"))
+    .replace(/(\bBearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, "$1[hidden]");
+  // the shared patterns (tokens, keys, JWTs, user:password@host, Basic auth, password=... and "password": "...")
+  return maskText(first.split("\n").map(cutLine).join("\n"), { on: true, secrets: true, ips: false, emails: false, users: false, macs: false });
 }
 
 let gzCache = null; // the last unpacked file: { file, mtime, buf }
@@ -107,8 +119,16 @@ export function decodeCmd(bytes) {
   return [...Buffer.from(out).toString("utf8").replace(/[\x00-\x09\x0b-\x1f\x7f]/g, "")].slice(0, 2000).join("").trim();
 }
 
+/** The session's marker secret saved next to its output: null for older sessions, "" for a shell without markers. */
+function savedToken(file) {
+  try { return fs.readFileSync(file.replace(/\.raw(\.gz)?$/, ".token"), "utf8").trim(); } catch { return null; }
+}
+
 /** Finds each finished command in a saved file: same OSC 133 rules as the app (B = command text, C = output, D = done). */
 export function scanFile(file) {
+  let token = savedToken(file);
+  if (token === "") return [];
+  let learn = token === null; // older sessions: the first prompt's secret, printed before anything the user ran
   const src = openSrc(file);
   const blocks = [];
   try {
@@ -150,6 +170,10 @@ export function scanFile(file) {
       const s = Buffer.from(osc).toString("latin1");
       if (!s.startsWith("133;")) return;
       const rest = s.slice(4);
+      const fields = rest.split(";");
+      if (learn && rest[0] === "A") { learn = false; token = fields[1] || null; }
+      // A;TOKEN  B;TOKEN  C;TOKEN  D;EXIT;TOKEN  E;COMMAND;TOKEN: printed output cannot know the secret
+      if (token && fields[rest[0] === "D" || rest[0] === "E" ? 2 : 1] !== token) return;
       if (rest[0] === "A") { promptSeen = true; pending = null; }
       else if (rest[0] === "B") bPos = endPos;
       else if (rest[0] === "E") pending = decodeCmd(Buffer.from(rest.slice(2).split(";")[0], "latin1")) || null; // command text from the shell
@@ -235,7 +259,7 @@ export function callTool(name, a = {}) {
     const lim = int(a.limit, 50, 1, 500);
     const shown = blocks.slice(-lim);
     const head = `${run}: ${blocks.length} finished commands` + (shown.length < blocks.length ? ` (showing the last ${shown.length})` : "");
-    return cap(redact([head, ...shown.map((b) => `#${b.id}  exit ${b.exit ?? "?"}  ${b.end - b.start} bytes  ${JSON.stringify(b.command)}`)].join("\n")));
+    return cap([NOTE, head, ...shown.map((b) => `#${b.id}  exit ${b.exit ?? "?"}  ${b.end - b.start} bytes  ${JSON.stringify(redact(b.command))}`)].join("\n"));
   }
   if (name === "read_output") {
     if (!Number.isInteger(a.id)) throw new Error("id is required (see list_commands)");
@@ -247,14 +271,14 @@ export function callTool(name, a = {}) {
     const src = openSrc(path.join(runsDir(), run));
     const buf = Buffer.alloc(len);
     try { src.read(buf, 0, len, blk.start); } finally { src.close(); }
-    const lines = stripAnsi(buf).split("\n");
+    const lines = redact(stripAnsi(buf)).split("\n"); // the whole output, so a page cannot start inside a secret
     if (lines.length && lines[lines.length - 1] === "") lines.pop();
     const from = int(a.from_line, 1, 1, 1e12), n = int(a.max_lines, 200, 1, MAX_LINES);
     const part = lines.slice(from - 1, from - 1 + n);
     const more = from - 1 + n < lines.length;
-    const head = `${run} #${blk.id} ${JSON.stringify(blk.command)} exit ${blk.exit ?? "?"}; lines ${part.length ? from : 0}-${from - 1 + part.length} of ${lines.length}` +
+    const head = `${run} #${blk.id} ${JSON.stringify(redact(blk.command))} exit ${blk.exit ?? "?"}; lines ${part.length ? from : 0}-${from - 1 + part.length} of ${lines.length}` +
       (len < total ? ` (only the first ${len} of ${total} bytes were looked at)` : "") + (more ? `; more: ask with from_line=${from + n}` : "");
-    return cap(redact(`${NOTE}\n${head}\n${part.join("\n")}`));
+    return cap(`${NOTE}\n${head}\n${part.join("\n")}`);
   }
   if (name === "search") {
     if (typeof a.query !== "string" || !a.query) throw new Error("query is required");
@@ -272,17 +296,20 @@ export function callTool(name, a = {}) {
         const src = openSrc(file);
         const buf = Buffer.alloc(len);
         try { src.read(buf, 0, len, b.start); } finally { src.close(); }
-        const lines = stripAnsi(buf).split("\n");
+        const text = stripAnsi(buf);
+        if (!text.toLowerCase().includes(q)) continue;
+        // matched against the hidden version, so a search cannot be used to guess what was hidden
+        const lines = redact(text).split("\n");
         for (let i = 0; i < lines.length; i++) {
           if (lines[i].toLowerCase().includes(q)) {
-            hits.push(`${run} #${b.id} line ${i + 1} (${JSON.stringify(b.command.slice(0, 60))}): ${lines[i].slice(0, 300)}`);
+            hits.push(`${run} #${b.id} line ${i + 1} (${JSON.stringify(redact(b.command).slice(0, 60))}): ${lines[i].slice(0, 300)}`);
             if (hits.length >= max) break outer;
           }
         }
       }
     }
     if (!hits.length) return "No matches.";
-    return cap(redact(`${NOTE}\n${hits.join("\n")}`));
+    return cap(`${NOTE}\n${hits.join("\n")}`);
   }
   throw new Error("unknown tool: " + name);
 }

@@ -4,6 +4,7 @@
 
 // Colour buttons: saved recipes (commands + folder + where to run) kept in localStorage. Pure helpers, no UI.
 import { parseLines } from "./batch.js";
+import { quotePath, PS_SINGLE, PS_DOUBLE } from "./shelltext.js";
 
 export const PALETTE = ["#7c3aed", "#2563eb", "#0891b2", "#16a34a", "#ca8a04", "#ea580c", "#dc2626", "#db2777", "#65a30d", "#0d9488", "#4f46e5", "#c026d3", "#e11d48", "#92400e", "#64748b", "#d4d4d8"];
 export const WHERE = [["paste", "Type it only, do not run it (you press Enter)"], ["tab", "In a new tab"], ["split", "In a new pane next to this one"], ["current", "In the current terminal"]];
@@ -44,10 +45,17 @@ export function inputParts(line, win = false) {
 }
 
 // What gets typed for a value: always plain text to the shell, never a new command. null: cannot be done safely.
-export function quoteValue(v, quote, win = false) {
+// `quote` says which quotes surround the slot; on Windows, `kind` says which shell ("powershell" or "cmd").
+export function quoteValue(v, quote, win = false, kind = "powershell") {
   if (/[\x00-\x1f\x7f]/.test(v)) return null;
   const plain = /^[\w./:@%+,-]+$/.test(v) || (win && /^[\w.\\/:@+,-]+$/.test(v));
-  if (win) return v.includes('"') ? null : quote || plain ? v : `"${v}"`;
+  if (win && v.includes('"')) return null; // Windows programs do not get a double quote back reliably
+  if (win && kind === "cmd") return quote === '"' || plain ? v : `"${v}"`; // cmd knows no single quotes
+  if (win) {
+    if (quote === "'") return v.replace(PS_SINGLE, "$&$&");
+    if (quote === '"') return v.replace(PS_DOUBLE, "`$&");
+    return plain && !v.startsWith("@") ? v : quotePath(v, "powershell");
+  }
   if (quote === "'") return v.replaceAll("'", "'\\''");
   if (quote === '"') return v.replace(/[\\"$`]/g, "\\$&").replaceAll("!", `"'!'"`); // ! would recall history
   if (plain || v === "~") return v;
