@@ -93,7 +93,8 @@ mark.w-note { color: var(--note-fg); background: var(--note-bg); }
 .pane { position: relative; min-width: 0; min-height: 0; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .pane.focused { border-color: var(--focus); }
 /* no padding on the right: the terminal's scrollbar sits at the pane's edge, where the pointer naturally goes for it */
-.pane-term { position: absolute; inset: 0; padding: 6px 0 6px 8px; box-sizing: border-box; }
+/* offsets, not padding: the fit addon counts a parent's padding as room for rows, which cut off the bottom line */
+.pane-term { position: absolute; top: 6px; right: 0; bottom: 6px; left: 8px; }
 /* a fixed, always drawn width (the web view's own thin overlay bar is hard to grab) */
 .pane-term .xterm-viewport::-webkit-scrollbar { width: 14px; }
 .pane-term .xterm-viewport::-webkit-scrollbar-thumb { background: var(--line2); border-radius: 7px; border: 3px solid transparent; background-clip: padding-box; min-height: 40px; }
@@ -237,6 +238,8 @@ button, .tab-btn, .ov-card, .theme-btn { cursor: pointer; }
 
 #split-label { display: flex; align-items: center; gap: 6px; font-size: 12px; margin: 0 0 8px; cursor: pointer; opacity: 0.8; }
 #block-lists .block-list .block-head { display: flex; gap: 6px; min-width: 0; align-items: baseline; }
+#block-lists .block-list li.cleared-line { justify-content: center; gap: 8px; padding: 0; background: none; border: none; font-size: 11px; color: var(--rep-fg); }
+#block-lists .block-list li.cleared-line::before, #block-lists .block-list li.cleared-line::after { content: ""; flex: 1; border-top: 1px solid var(--rep-fg); }
 #block-lists .block-list .cmd-num { font-weight: 600; opacity: 0.7; flex: none; }
 .an-sevnav { display: inline-flex; gap: 2px; }
 .an-body, .an-body * { -webkit-user-drag: none; }

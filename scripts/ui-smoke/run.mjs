@@ -79,7 +79,7 @@ const count = menu.querySelectorAll("button").length;
 for (let i = 0; i < count; i++) {
   document.getElementById("menu-btn").click();
   const entry = menu.querySelectorAll("button")[i];
-  if (!/Simple mode|Run self-test/.test(entry?.textContent)) entry?.click(); // Simple mode shortens the menu and would shift the rest (checked at the end)
+  if (!/Simple mode|Plain menu|Run self-test/.test(entry?.textContent)) entry?.click(); // Simple and Plain menu change the list and would shift the rest (checked later)
   await wait(20);
   if (!document.getElementById("dialog-host").hidden) press({ key: "Escape", code: "Escape" });
 }
@@ -781,7 +781,7 @@ if (process.platform !== "win32") {
   const host = document.getElementById("launchers");
   if (host.hidden) { // (the earlier "click every menu entry" loop already switched it on once)
     document.getElementById("menu-btn").click();
-    [...menu.querySelectorAll("button")].find((b) => /Colour buttons/.test(b.textContent))?.click();
+    [...menu.querySelectorAll("button")].find((b) => /colour buttons/i.test(b.textContent))?.click();
     await wait(20);
   }
   check(!host.hidden && host.querySelector(".launcher-add"), "the menu shows the strip with a + button");
@@ -1137,6 +1137,7 @@ if (process.platform !== "win32") {
   const toggle = items.find((b) => b.textContent.includes("Simple mode"));
   check(toggle, "the menu has a Simple mode item");
   check(items.some((b) => b.textContent.includes("Run and automate")), "the full menu has Run and automate");
+  check(items.some((b) => /^(Show|Hide) colour buttons$/.test(b.textContent)), "the colour buttons can be switched from the top of the menu");
   toggle?.click();
   check(document.body.classList.contains("simple"), "Simple mode marks the body");
   if (!document.getElementById("menu").hidden) document.getElementById("menu-btn").click();
@@ -1283,6 +1284,33 @@ if (process.platform !== "win32") {
   run?.click();
   check(typed() === n + 1 && !run?.isConnected, "Run works once the terminal is free");
   setFix("off");
+
+  await done(4, { command: "clear" });
+  await done(5, { command: "clear -x && ls" });
+  await done(6, { command: "clear", exit: 1 });
+  await wait(20);
+  const list = [...document.querySelectorAll(".block-list")].find((ul) => ul.querySelector(".cleared-line"));
+  const rows = [...(list?.children ?? [])];
+  const at = rows.findIndex((li) => li.classList.contains("cleared-line"));
+  check(list?.querySelectorAll(".cleared-line").length === 1 && /clear$/.test(rows[at - 1]?.querySelector(".cmd-text")?.textContent ?? ""), "a clear command, and only that, draws a line in the Commands list");
+}
+
+// the plain menu lists every item at once
+{
+  const open = () => { document.getElementById("menu-btn").click(); return [...document.querySelectorAll("#menu button")]; };
+  const click = (re) => open().find((b) => re.test(b.textContent))?.click();
+  const headers = () => open().filter((b) => /^[▸▾]/.test(b.textContent)).length;
+  const close = () => { document.getElementById("menu").hidden = true; };
+  check(headers() > 0, "the menu folds its sections by default");
+  close();
+  click(/Plain menu/);
+  const all = open();
+  check(!all.some((b) => /^[▸▾]/.test(b.textContent)) && !document.querySelector("#menu .menu-group"), "the plain menu has no folding sections");
+  check(["History of earlier sessions", "Keyboard shortcuts", "Fullscreen", "Preferences"].every((t) => all.some((b) => b.textContent.includes(t))), "the plain menu shows every item");
+  close();
+  click(/Plain menu/);
+  check(headers() > 0, "switching it off folds the sections again");
+  close();
 }
 
 if (problems.length) {

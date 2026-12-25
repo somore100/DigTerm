@@ -73,6 +73,7 @@ const PREF_DEFAULTS = {
   alwaysOnTop: false, // keep the window above other windows
   screenReader: false, // xterm's screen reader support (off: it slows down large output)
   simpleAsked: false, // the first-launch question about Simple mode was answered (or Simple mode was switched by hand)
+  plainMenu: false, // the menu lists every item at once instead of folding sections
   simpleMode: false, // hide the extras (colour buttons, queue buttons, multi-select, automation menu items); shortcuts keep working
   copyStyle: "terminal", // terminal: Ctrl+Shift+C/V only (Ctrl+C interrupts) | windows: Ctrl+C copies when text is selected, Ctrl+V pastes
   newestBottom: false, // Commands list: newest on top (true = first command on top, newest at the bottom, list follows the bottom)
@@ -239,6 +240,7 @@ function openTarget(pane, info, action) {
   pane.term.focus();
 }
 
+const CLEARS = /^(clear|reset|cls|Clear-Host)(\s+-\S+)*\s*$/; // a command that only empties the screen
 const BG_AFTER_MS = 10000; // a command running longer than this is a background task
 
 // Run: types a command into the active terminal and enters it. Only from an explicit click on Run.
@@ -954,6 +956,8 @@ class Pane {
         cmdText.textContent = c;
         cmdText.title = c;
         this.noteCommand(c, b);
+        // a line in the list: what is on its older side is no longer on the screen (the list is reversed by CSS)
+        if (b.exit === 0 && CLEARS.test(c)) li.after(Object.assign(document.createElement("li"), { className: "cleared-line", textContent: "screen cleared", title: `Cleared ${when.toLocaleString()}` }));
         if (b.exit === 127 || b.exit === 9009) this.offerFix(c, b, info);
       })
       .catch(() => {});
@@ -1974,6 +1978,10 @@ function showPreferences() {
     const cleanRow = document.createElement("span");
     cleanRow.append(clean, " ", usage);
 
+    const plainMenu = document.createElement("input");
+    plainMenu.type = "checkbox"; plainMenu.checked = prefs.plainMenu;
+    plainMenu.onchange = () => { prefs.plainMenu = plainMenu.checked; savePrefs(); };
+
     const simple = document.createElement("input");
     simple.type = "checkbox"; simple.checked = prefs.simpleMode;
     simple.onchange = () => setSimpleMode(simple.checked);
@@ -2000,6 +2008,7 @@ function showPreferences() {
     body.append(
       heading("Appearance"), opt("Theme", theme), opt("Font size", font),
       opt("Simple mode (hide colour buttons, queue buttons, multi-select and automation; shortcuts still work)", simple),
+      opt("Plain menu (every item at once, no folding sections)", plainMenu),
       opt("Always on top (keep the window above other windows)", onTop),
       opt("Screen reader support in terminals (can slow down large output)", reader),
       opt("Smaller text when a tab has more terminals", auto),
@@ -2869,6 +2878,7 @@ function renderMenu() {
   const sep = () => menu.append(document.createElement("hr"));
   // a folding section: the header toggles it, and it stays open or closed while the app runs
   const group = (title, build) => {
+    if (prefs.plainMenu) { sep(); return build(); } // everything at once, a line between the sections
     const head = document.createElement("button");
     const box = document.createElement("div");
     box.className = "menu-group";
@@ -2887,8 +2897,9 @@ function renderMenu() {
   item("Show open tabs", "overview", () => toggleOverview(true));
   item("Find in terminal", "find", () => activePane?.toggleFind(true));
   item(prefs.commandsHidden ? "Show command list" : "Hide command list", "commands", () => setCommandsHidden(!prefs.commandsHidden));
+  if (!prefs.simpleMode) item(prefs.buttonsShown ? "Hide colour buttons" : "Show colour buttons", null, () => setButtonsShown(!prefs.buttonsShown));
   if (!prefs.simpleMode) item("Add to queue…", "queueAdd", showQueueDialog);
-  sep();
+  if (!prefs.plainMenu) sep(); // in the plain menu every section starts with its own line
   group("More tabs and windows", () => {
     item("New temporary tab (nothing saved)", null, () => newTab(activePane?.cwd, undefined, true));
     if (!ISOLATED) item("New isolated window (starts from scratch, saves nothing)", null, () => invoke("open_isolated").catch((e) => toast(String(e), 4000)));
@@ -2900,7 +2911,6 @@ function renderMenu() {
   });
   if (!prefs.simpleMode) group("Run and automate", () => {
     item("Run commands one by one…", null, showBatchDialog);
-    item((prefs.buttonsShown ? "✓ " : "") + "Colour buttons panel", null, () => setButtonsShown(!prefs.buttonsShown));
     item("Presets (read-only checks)…", null, showPresets);
     item("Output triggers…", null, showTriggers);
   });
@@ -2908,6 +2918,7 @@ function renderMenu() {
     item("Fullscreen", "fullscreen", toggleFullscreen);
     item((prefs.alwaysOnTop ? "✓ " : "") + "Always on top", null, () => setAlwaysOnTop(!prefs.alwaysOnTop));
     item((prefs.simpleMode ? "✓ " : "") + "Simple mode (fewer buttons)", null, () => setSimpleMode(!prefs.simpleMode));
+    item((prefs.plainMenu ? "✓ " : "") + "Plain menu (everything at once)", null, () => { prefs.plainMenu = !prefs.plainMenu; savePrefs(); });
   });
   group("Help", () => {
     item("Linux / Windows commands…", null, showCommandDictionary);

@@ -92,13 +92,14 @@ Documentation: [features](docs/features/) · [keyboard shortcuts](docs/keyboard-
   a translation (`cls` → `clear`, `ls` → `dir` on Windows); in aggressive mode it runs harmless fixes by itself.
 - **Run commands one by one** (menu): paste several commands; each is sent only after the previous one has finished,
   as its own block. Optional start delay (now, in N minutes, at HH:MM) and stop-on-error.
-- **Colour buttons** (menu → Colour buttons panel, off by default): a strip on the left with a coloured dot per saved
+- **Colour buttons** (menu → Show colour buttons, off by default): a strip on the left with a coloured dot per saved
   recipe (name, colour, folder, commands, and whether it runs in a new tab, a new pane or the current terminal).
   Click to run; a pulsing ring means it is running and clicking again shows it. Right-click: edit, stop, delete.
   16 colours. A button can also only *type* its text so you press Enter yourself (the default). **Input boxes**: write
   `{?what changed}` in a command, for example `git commit -m "{?what changed}"`; clicking the button shows the command with
   an underlined box in that place (the gray text goes away as you type, Tab moves to the next box). What you write is passed
   as plain text, so quotes and `$` cannot run anything.
+- **Plain menu** (menu → Window, or Preferences; off by default): the menu lists every item at once instead of folding sections.
 - **Simple mode** (menu → Window, or Preferences; asked once on first launch): hides the colour buttons, queue buttons,
   multi-select and the automation menu items. Shortcuts keep working.
 - **Compare two commands**: tick exactly two commands in the Commands list and press Compare. They open side by side
