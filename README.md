@@ -28,7 +28,7 @@ digterm build.log
 some-command 2>&1 | digterm -
 ```
 
-> **Status:** early development (0.7, a pre-release).
+> **Status:** early development (0.8, a pre-release).
 > Linux is the primary platform. Windows and macOS builds are produced by CI but are largely untried
 > (see [Platform support](#platform-support)). Not yet code-signed.
 > What is stable, experimental and planned is listed under [Project status](#project-status).
@@ -287,6 +287,16 @@ The Windows and macOS scripts are new and have not been tried on those systems y
 ## Roadmap
 
 Roughly in the order I plan to do them. Nothing here is promised, and the order may change.
+
+**Done in 0.8**
+- Temporary-until-kept tabs (a **Keep** button saves one), and a **No pager** option; both off by default.
+- Search (Ctrl+F) in Preferences, Keyboard shortcuts and Presets; the active tab scrolls into view.
+- A **screen cleared** line in the Commands list after `clear`.
+- An optional plain menu with no folding sections, and *Show colour buttons* near the top of the menu.
+- Security fixes: pasted text can no longer run by itself; Windows PowerShell paths are quoted safely; the MCP server
+  hides secrets before searching or paging; printed text can no longer fake commands in History; clicks no longer type
+  into a running program.
+- The bottom line of a terminal is no longer cut off.
 
 **Done in 0.7**
 - Drag a tab sideways to reorder the tabs; it follows the pointer and the others slide aside.
