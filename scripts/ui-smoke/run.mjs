@@ -1295,6 +1295,26 @@ if (process.platform !== "win32") {
   check(list?.querySelectorAll(".cleared-line").length === 1 && /clear$/.test(rows[at - 1]?.querySelector(".cmd-text")?.textContent ?? ""), "a clear command, and only that, draws a line in the Commands list");
 }
 
+// a tab can be named by hand; an empty name goes back to the folder name
+{
+  const active = () => document.querySelector("#tabs .tab-btn.active");
+  const label = () => active().querySelector("span").textContent;
+  const rename = (value, key) => {
+    active().dispatchEvent(new w.MouseEvent("click", { bubbles: true, detail: 2 }));
+    const input = document.querySelector("#tabs .tab-rename");
+    input.value = value;
+    input.dispatchEvent(new w.KeyboardEvent("keydown", { key, bubbles: true }));
+  };
+  rename("Roblox", "Enter");
+  await wait(20);
+  check(label().endsWith("Roblox"), "double-click renames a tab");
+  check(globalThis.__calls.some((c) => JSON.stringify(c).includes("Roblox") && JSON.stringify(c).includes("save_layout")), "the name is saved");
+  rename("other", "Escape");
+  check(label().endsWith("Roblox"), "Escape keeps the old name");
+  rename("", "Enter");
+  check(label() && !label().includes("Roblox") && !label().includes("other"), "an empty name goes back to the folder name");
+}
+
 // the plain menu lists every item at once
 {
   const open = () => { document.getElementById("menu-btn").click(); return [...document.querySelectorAll("#menu button")]; };

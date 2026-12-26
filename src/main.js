@@ -369,7 +369,17 @@ class Pane {
         invoke("pty_resize", { id: this.id, rows, cols }).catch(() => {});
       }, 150);
     });
-    new ResizeObserver(() => { try { this.fit.fit(); } catch {} }).observe(this.termEl);
+    // xterm measures letters in the page: while the terminal is hidden they come out 0 wide, and every letter is then
+    // padded by a whole cell. So measure again when it shows (a changed font name is what makes xterm do that).
+    let unseen = true;
+    new ResizeObserver(() => {
+      if (!this.termEl.offsetWidth) { unseen = true; return; }
+      try {
+        if (unseen) this.term.options.fontFamily = this.term.options.fontFamily === "monospace" ? "monospace, monospace" : "monospace";
+        unseen = false;
+        this.fit.fit();
+      } catch {}
+    }).observe(this.termEl);
     this.termEl.addEventListener("wheel", (e) => {
       if (!e.ctrlKey) return;
       e.preventDefault();
@@ -1369,7 +1379,33 @@ function closeTab(tab, force = false) {
   persist();
 }
 
-const tabTitle = (tab) => fmtPath(tab.panes[0]?.cwd, prefs.tabTitle);
+const tabTitle = (tab) => tab.name || fmtPath(tab.panes[0]?.cwd, prefs.tabTitle); // name: given by hand
+
+// A box in place of the tab's title. Enter or clicking away saves, Escape leaves it; empty goes back to the folder name.
+let renaming = false;
+function renameTab(tab) {
+  const b = [...$("tabs").querySelectorAll(".tab-btn")].find((el) => el.tab === tab);
+  if (!b || renaming) return;
+  renaming = true;
+  const input = Object.assign(document.createElement("input"), { className: "tab-rename", value: tabTitle(tab), maxLength: 40 });
+  input.setAttribute("aria-label", "Tab name");
+  const was = input.value;
+  const finish = (save) => {
+    if (!renaming) return;
+    renaming = false;
+    const name = input.value.trim();
+    if (save && name !== was) tab.name = name || undefined;
+    renderTabBar(true);
+    persist();
+    activePane?.term.focus();
+  };
+  input.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Enter") finish(true); else if (e.key === "Escape") finish(false); };
+  input.onblur = () => finish(true);
+  input.onpointerdown = input.onclick = input.onauxclick = (e) => e.stopPropagation();
+  b.firstChild.replaceWith(input);
+  input.focus();
+  input.select();
+}
 
 // Drag a tab sideways to move it: it follows the pointer and the others slide out of its way, as in a browser.
 // Pointer events rather than drag and drop: the web view keeps that for dropped files.
@@ -1463,6 +1499,7 @@ let lastBar = "";
 let shownTab = ""; // the active tab's label when it was last scrolled into view
 function renderTabBar(force = false) {
   if (tabDragged && tabDrag) return; // the buttons are being moved: draw again when the drag ends
+  if (renaming) return; // draw again when the name is typed
   const sig = JSON.stringify(tabs.map((t) => [tabTitle(t), t === activeTab, t.panes.some((p) => p.alert), isTemp(t), !!t.bg, !!t.done]));
   if (!force && sig === lastBar) return;
   lastBar = sig;
@@ -1490,12 +1527,15 @@ function renderTabBar(force = false) {
     }
     b.tab = tab;
     b.onpointerdown = (e) => startTabDrag(e, b);
-    b.onclick = () => { if (!tabDragged) selectTab(tab); tabDragged = false; };
+    b.onclick = (e) => {
+      if (!tabDragged) { selectTab(tab); if (e.detail === 2) renameTab(tab); } // double-click
+      tabDragged = false;
+    };
     b.onauxclick = (e) => { if (e.button === 1) closeTab(tab); };
     b.oncontextmenu = (e) => {
       e.preventDefault();
       const items = moveTabItems([...tab.panes], "Combine into");
-      showContextMenu(e.clientX, e.clientY, [...items, ...(keepable ? [["Keep tab (save its output)", () => keepTab(tab)]] : []), ["Close tab", () => closeTab(tab)]]);
+      showContextMenu(e.clientX, e.clientY, [["Rename tab", () => renameTab(tab)], ...items, ...(keepable ? [["Keep tab (save its output)", () => keepTab(tab)]] : []), ["Close tab", () => closeTab(tab)]]);
     };
     host.append(b);
   });
@@ -2947,7 +2987,7 @@ let lastSaved = "";
 async function persist() {
   const data = {
     active: Math.max(0, tabs.filter((t) => !t.temp && !t.bg).indexOf(activeTab)),
-    tabs: tabs.filter((t) => !t.temp && !t.bg).map((t) => ({ panes: t.panes.map((p) => ({ cwd: p.cwd, font: p.font, manual: p.manual })) })),
+    tabs: tabs.filter((t) => !t.temp && !t.bg).map((t) => ({ name: t.name, panes: t.panes.map((p) => ({ cwd: p.cwd, font: p.font, manual: p.manual })) })),
   };
   const json = JSON.stringify(data);
   if (json === lastSaved) return;
@@ -3068,6 +3108,7 @@ if (prefs.restoreDirs && layout?.tabs?.length) {
     const entries = (t.panes?.length ? t.panes : [null]).map((e) => (e && typeof e === "object" ? e : { cwd: e }));
     // create every pane first and start the shells together, so none is resized right after starting
     const tab = createTab();
+    tab.name = t.name || undefined;
     const created = entries.map((e) => new Pane(tab, e.cwd, e.manual ? e.font : undefined));
     await Promise.all(created.map((p) => p.start()));
     focusPane(created[0]);
