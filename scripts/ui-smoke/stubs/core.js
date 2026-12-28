@@ -8,9 +8,15 @@ let n = 0;
 export const calls = (globalThis.__calls = []); // every invoke, so tests can check what the UI asked the backend to do
 export async function invoke(cmd, args) {
   calls.push([cmd, args]);
-  if (cmd === "pty_spawn") { n++; globalThis.__lastSpawnId = n; return { id: n, run_file: `/tmp/run${n}` }; }
+  if (cmd === "pty_spawn") {
+    if (globalThis.__spawnFail) throw globalThis.__spawnFail;
+    n++; globalThis.__lastSpawnId = n;
+    return { id: n, run_file: `/tmp/run${n}`, cwd_missing: !!globalThis.__cwdMissing };
+  }
   if (cmd === "pty_keep") return `/kept/run${args.id}`;
-  if (cmd === "home_dir" || cmd === "pty_cwd") return "/home/user";
+  if (cmd === "home_dir") return "/home/user";
+  if (cmd === "pty_cwd") return globalThis.__cwd ?? "/home/user";
+  if (cmd === "load_layout") return globalThis.__layouts ?? [];
   if (cmd === "path_info") return args.names.map((name) => ({ kind: name === "docs" || name === "." ? "dir" : "text", path: `/home/user/${name}`, safe: !/^unsafe/.test(name) }));
   if (cmd.startsWith("analyze_open")) return 10; // a viewer with ten lines
   if (cmd === "read_text_file") return { text: /\.md$/.test(args.path) ? "# Title\n\nSome **bold** and a [link](https://example.com) and `x`.\n\n- one\n  - nested\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\n<b>code</b>\n```\n\n![pic](http://evil/x.png)" : "hello\r\nworld", stamp: "1-1" };

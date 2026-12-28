@@ -507,20 +507,55 @@ class Pane {
     this.sent = { rows: this.term.rows, cols: this.term.cols };
     this.temp = !!this.tab.temp; // output not kept (until Keep)
     this.winShell = IS_WIN ? prefs.winShell : undefined; // the preference can change later; this terminal keeps its shell
-    const info = await invoke("pty_spawn", {
-      onData,
-      rows: this.term.rows,
-      cols: this.term.cols,
-      cwd: this.cwd,
-      temp: this.temp,
-      scope: !!prefs.ownScope && !IS_WIN,
-      noPager: !!prefs.noPager,
-      shell: this.winShell,
-    });
+    let info;
+    try {
+      info = await invoke("pty_spawn", {
+        onData,
+        rows: this.term.rows,
+        cols: this.term.cols,
+        cwd: this.cwd,
+        temp: this.temp,
+        scope: !!prefs.ownScope && !IS_WIN,
+        noPager: !!prefs.noPager,
+        shell: this.winShell,
+      });
+    } catch (e) {
+      return this.startFailed(e); // never throws: one terminal that cannot start must not stop the others
+    }
+    this.dead = false;
     this.id = info.id;
     this.runFile = info.run_file;
     panes.set(this.id, this);
+    if (info.cwd_missing) await this.folderMissing();
     if (activePane === this) updateStatus();
+  }
+
+  // The shell could not be started: the pane stays (and stays in the saved layout), with the reason and a Retry button.
+  startFailed(error) {
+    this.dead = true;
+    invoke("log_error", { text: `pty_spawn: ${error}` }).catch(() => {});
+    const bar = Object.assign(document.createElement("div"), { className: "ended-bar start-failed" });
+    const msg = Object.assign(document.createElement("div"), { textContent: "This terminal could not start." });
+    const detail = Object.assign(document.createElement("pre"), { textContent: String(error) });
+    const retry = Object.assign(document.createElement("button"), { textContent: "Retry" });
+    retry.onclick = async () => {
+      bar.remove();
+      await this.start();
+      if (this.id !== null) focusPane(this);
+      persist();
+    };
+    const close = Object.assign(document.createElement("button"), { textContent: "Close this terminal" });
+    close.onclick = () => closePane(this, true);
+    bar.append(msg, detail, retry, close);
+    this.el.append(bar);
+  }
+
+  // The saved folder is not there, so the shell started in the home folder. The saved one is kept until you go elsewhere.
+  async folderMissing() {
+    this.wanted = this.cwd;
+    this.fallback = await invoke("pty_cwd", { id: this.id }).catch(() => null); // null on Windows
+    this.cwd = this.fallback ?? (HOME || this.cwd);
+    toast(`Folder not found: ${this.wanted}. Started in your home folder.`, 6000);
   }
 
   // Remembers the shell's folder at every command start (OSC 133;C), so Ctrl+click on old output resolves correctly.
@@ -2984,10 +3019,12 @@ $("overview-btn").onclick = () => toggleOverview();
 // ---------------------------------------------------------------- persistence of tabs and directories
 
 let lastSaved = "";
+let restoring = false; // while the saved tabs are being opened, nothing is saved over them
 async function persist() {
+  if (restoring) return;
   const data = {
     active: Math.max(0, tabs.filter((t) => !t.temp && !t.bg).indexOf(activeTab)),
-    tabs: tabs.filter((t) => !t.temp && !t.bg).map((t) => ({ name: t.name, panes: t.panes.map((p) => ({ cwd: p.cwd, font: p.font, manual: p.manual })) })),
+    tabs: tabs.filter((t) => !t.temp && !t.bg).map((t) => t.saved ?? { name: t.name, panes: t.panes.map((p) => ({ cwd: p.wanted ?? p.cwd, font: p.font, manual: p.manual })) }),
   };
   const json = JSON.stringify(data);
   if (json === lastSaved) return;
@@ -3008,7 +3045,9 @@ async function persist() {
 setInterval(async () => {
   for (const p of panes.values()) {
     const cwd = await invoke("pty_cwd", { id: p.id });
-    if (cwd) p.cwd = cwd;
+    if (!cwd) continue;
+    p.cwd = cwd;
+    if (p.wanted && cwd !== p.fallback) p.wanted = null; // you went somewhere else: save that from now on
   }
   renderTabBar();
   persist();
@@ -3096,24 +3135,37 @@ applyTheme();
 setCommandsHidden(prefs.commandsHidden);
 try { HOME = (await invoke("home_dir")) ?? ""; } catch {}
 
+// the saved layout, then the copy from the save before it
 let layout = null;
 try {
-  const raw = await invoke("load_layout");
-  layout = raw ? JSON.parse(raw) : null;
+  const copies = (await invoke("load_layout")) ?? [];
+  for (const [i, raw] of copies.entries()) {
+    try { layout = JSON.parse(raw); } catch (e) { reportError(`saved layout ${i ? "backup " : ""}is damaged: ${e}`); continue; }
+    if (i) toast("The saved tabs were damaged, so the previous copy was used.", 6000);
+    break;
+  }
 } catch {}
 
 if (prefs.restoreDirs && layout?.tabs?.length) {
+  restoring = true;
   for (const t of layout.tabs) {
-    // entries are {cwd, font}; older saves are plain directory strings
-    const entries = (t.panes?.length ? t.panes : [null]).map((e) => (e && typeof e === "object" ? e : { cwd: e }));
-    // create every pane first and start the shells together, so none is resized right after starting
-    const tab = createTab();
-    tab.name = t.name || undefined;
-    const created = entries.map((e) => new Pane(tab, e.cwd, e.manual ? e.font : undefined));
-    await Promise.all(created.map((p) => p.start()));
-    focusPane(created[0]);
-    persist();
+    let tab;
+    try {
+      // entries are {cwd, font}; older saves are plain directory strings
+      const entries = (t.panes?.length ? t.panes : [null]).map((e) => (e && typeof e === "object" ? e : { cwd: e }));
+      // create every pane first and start the shells together, so none is resized right after starting
+      tab = createTab();
+      tab.name = t.name || undefined;
+      const created = entries.map((e) => new Pane(tab, e.cwd, e.manual ? e.font : undefined));
+      await Promise.all(created.map((p) => p.start()));
+      focusPane(created[0]);
+    } catch (e) {
+      if (tab) tab.saved = t; // keep what was saved for this tab, and go on with the next one
+      reportError(`restoring a tab: ${e?.stack || e}`);
+    }
   }
+  restoring = false;
+  persist();
   selectTab(tabs[Math.min(layout.active ?? 0, tabs.length - 1)]);
 } else {
   await newTab(null);

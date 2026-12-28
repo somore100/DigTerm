@@ -648,6 +648,8 @@ struct PtyExit {
 struct Spawned {
     id: u32,
     run_file: String,
+    /// The folder asked for is not there, so the shell started in the home folder.
+    cwd_missing: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -691,6 +693,7 @@ fn pty_spawn(
             cmd.env(name, "cat");
         }
     }
+    let cwd_missing = cwd.as_deref().is_some_and(|d| !Path::new(d).is_dir());
     let start_dir = cwd.filter(|d| Path::new(d).is_dir()).or_else(home_dir);
     if let Some(dir) = start_dir {
         cmd.cwd(dir);
@@ -801,7 +804,7 @@ fn pty_spawn(
         let _ = app.emit("pty-exit", PtyExit { id, code, busy, tail: text });
     });
 
-    Ok(Spawned { id, run_file: path.to_string_lossy().into_owned() })
+    Ok(Spawned { id, run_file: path.to_string_lossy().into_owned(), cwd_missing })
 }
 
 /// Gives a temporary terminal's saved files a second name in `runs`. A hard link, not a move: the shell goes on writing
@@ -1538,15 +1541,39 @@ fn save_report(app: AppHandle, text: String) -> Result<String, String> {
 fn save_layout(app: AppHandle, json: String) -> Result<(), String> {
     let dir = data_dir(&app)?;
     create_private_dir(&dir).map_err(|e| e.to_string())?;
-    create_private(&dir.join("layout.json"), false)
-        .and_then(|mut f| f.write_all(json.as_bytes()))
-        .map_err(|e| e.to_string())
+    write_layout(&dir, &json).map_err(|e| e.to_string())
+}
+
+/// Writes a new file and swaps it in, so a crash or a full disk never leaves half a layout. The one before it is
+/// kept as layout.json.bak.
+fn write_layout(dir: &Path, json: &str) -> std::io::Result<()> {
+    let path = dir.join("layout.json");
+    let new = dir.join(format!("layout.json.{}.tmp", std::process::id())); // two windows can save at once
+    let written = create_private(&new, false).and_then(|mut f| {
+        f.write_all(json.as_bytes())?;
+        f.sync_all()
+    });
+    if let Err(e) = written {
+        let _ = fs::remove_file(&new);
+        return Err(e);
+    }
+    if let Ok(old) = fs::read_to_string(&path) {
+        if old.trim_end().ends_with('}') {
+            // a damaged file does not replace the backup; a backup that cannot be written does not stop the save
+            let _ = create_private(&dir.join("layout.json.bak"), false).and_then(|mut f| f.write_all(old.as_bytes()));
+        }
+    }
+    fs::rename(&new, &path)
+}
+
+/// The saved layout and then its backup, those that exist. The window uses the first one it can read.
+fn read_layouts(dir: &Path) -> Vec<String> {
+    ["layout.json", "layout.json.bak"].iter().filter_map(|name| fs::read_to_string(dir.join(name)).ok()).collect()
 }
 
 #[tauri::command]
-fn load_layout(app: AppHandle) -> Result<Option<String>, String> {
-    let dir = data_dir(&app)?;
-    Ok(fs::read_to_string(dir.join("layout.json")).ok())
+fn load_layout(app: AppHandle) -> Result<Vec<String>, String> {
+    Ok(read_layouts(&data_dir(&app)?))
 }
 
 /// A file only the current user can read (mode 0600 on Unix). `new` refuses to reuse an existing name.
@@ -3731,5 +3758,20 @@ mod tests {
         remove_sidecars(&run);
         assert!(read_times(&run).is_empty() && !times_path(&run).exists());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn layout_is_saved_with_a_backup() {
+        let dir = std::env::temp_dir().join(format!("digterm-layout-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(super::read_layouts(&dir).is_empty());
+        super::write_layout(&dir, "{\"n\":1}").unwrap();
+        super::write_layout(&dir, "{\"n\":2}").unwrap();
+        assert_eq!(super::read_layouts(&dir), vec!["{\"n\":2}".to_string(), "{\"n\":1}".to_string()]);
+        // a damaged file does not take the backup's place
+        std::fs::write(dir.join("layout.json"), "{\"n\":").unwrap();
+        super::write_layout(&dir, "{\"n\":3}").unwrap();
+        assert_eq!(super::read_layouts(&dir), vec!["{\"n\":3}".to_string(), "{\"n\":1}".to_string()]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

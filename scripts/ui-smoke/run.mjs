@@ -1315,6 +1315,33 @@ if (process.platform !== "win32") {
   check(label() && !label().includes("Roblox") && !label().includes("other"), "an empty name goes back to the folder name");
 }
 
+// a terminal that cannot start keeps its place and can be retried; a missing folder stays saved
+{
+  const tabsNow = () => document.querySelectorAll("#tabs .tab-btn").length;
+  const saved = () => JSON.parse(globalThis.__calls.filter(([c]) => c === "save_layout").pop()[1].json);
+  const folder = () => saved().tabs.pop().panes[0].cwd;
+  globalThis.__cwd = "/data/project";
+  await wait(2200); // one folder poll: the active terminal is in that folder now
+  const before = tabsNow();
+  globalThis.__spawnFail = "no such shell";
+  chord("KeyT", "T", { ctrlKey: true, shiftKey: true });
+  await wait(60);
+  const bar = document.querySelector(".start-failed");
+  check(tabsNow() === before + 1 && /no such shell/.test(bar?.textContent ?? ""), "a terminal that cannot start says why");
+  globalThis.__spawnFail = null;
+  globalThis.__cwdMissing = true;
+  globalThis.__cwd = "/home/user"; // where the shell lands instead
+  [...(bar?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Retry")?.click();
+  await wait(2200); // one folder poll
+  check(!document.querySelector(".start-failed"), "Retry starts the terminal");
+  check(folder() === "/data/project", `the missing folder stays saved: got ${folder()}`);
+  globalThis.__cwdMissing = false;
+  globalThis.__cwd = "/srv/other";
+  await wait(2200);
+  check(folder() === "/srv/other", "going somewhere else saves the new folder");
+  globalThis.__cwd = undefined;
+}
+
 // the plain menu lists every item at once
 {
   const open = () => { document.getElementById("menu-btn").click(); return [...document.querySelectorAll("#menu button")]; };

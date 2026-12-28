@@ -56,7 +56,7 @@ Documentation: [features](docs/features/) · [keyboard shortcuts](docs/keyboard-
 - Real shell sessions with full terminal support (powered by xterm.js).
 - Tabs and tiled split panes, with a tab overview grid (like *Show Open Tabs* in Fedora's terminal). Double-click a tab
   to rename it (or right-click → *Rename tab*); an empty name goes back to the folder name.
-- Reopens your tabs, splits and working directories on start (can be turned off).
+- Reopens your tabs, splits and working directories on start (can be turned off). A terminal that cannot start stays, with a Retry button, and the previous saved layout is kept as a backup.
 - Light, dark or follow-system theme, zoom, find in terminal, fullscreen.
 - Every shortcut can be rebound (Ctrl+Shift+?).
 - Drag tabs to reorder them. Closing a tab while a command runs asks first, and can keep it running in the background.
