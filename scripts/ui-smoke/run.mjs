@@ -368,12 +368,13 @@ check(document.querySelectorAll(".tab-btn").length >= 2, "new tab shortcut opens
   const viewer = document.getElementById("analyze");
   check(viewer, "the viewer is open");
   if (viewer) {
-    viewer.querySelector(".an-mask-on").dispatchEvent(new w.MouseEvent("click", { bubbles: true }));
+    check(viewer.querySelector(".an-mask-on").checked, "masking is ticked in the viewer by default");
     viewer.querySelector(".an-copy-all").click();
     await wait(30);
-    check(copied?.startsWith("ssh <email-1> from <ip-1>, password=<secret>, home /home/<user>/x\n"), `viewer copy is masked: got ${JSON.stringify(copied)}`);
+    check(copied?.startsWith("ssh <email-1> from <ip-1>, password=<secret>, home /home/alice/x\n"), `viewer copy is masked: got ${JSON.stringify(copied)}`);
   }
-  check(document.querySelector(".toast.show")?.textContent === "Copied (masked)", "a note appears after copying");
+  check(document.querySelector(".mask-notice")?.textContent.includes("Hidden in the copy: 1 secret, 1 IP address, 1 email"), "a note says what the copy hid");
+  document.querySelector(".mask-notice")?.remove();
   if (viewer) {
     // compact view: squeezing spaces changes what is shown and copied, and turning it off restores it
     viewer.querySelector(".cp-off").click();
@@ -469,7 +470,9 @@ check(document.querySelectorAll(".tab-btn").length >= 2, "new tab shortcut opens
   eq("listening on 127.0.0.1:80 and 0.0.0.0", "listening on 127.0.0.1:80 and 0.0.0.0", "loopback stays");
   eq("version 1.2.3 build 300", "version 1.2.3 build 300", "not an ip");
   eq("mail bob@example.com, Bob@Example.com and amy@x.org", "mail <email-1>, <email-1> and <email-2>", "emails");
-  eq("/home/alice/src and C:\\Users\\Bob\\docs", "/home/<user>/src and C:\\Users\\<user>\\docs", "user paths");
+  eq("cd /home/alice/src", "cd /home/alice/src", "user names in paths are left alone unless asked for");
+  const paths = maskText("/home/alice/src and C:\\Users\\Bob\\docs", { users: true });
+  check(paths === "/home/<user>/src and C:\\Users\\<user>\\docs", `mask: user paths: got ${paths}`);
   eq("password=hunter2 token: abc123 api_key=\"x y\"", "password=<secret> token: <secret> api_key=<secret>", "key=value secrets");
   eq("Authorization: Bearer abcdefghijkl12345", "Authorization: Bearer <secret>", "authorization header");
   eq("git clone https://bob:pw123@github.com/x/y", "git clone https://<user>:<secret>@github.com/x/y", "url credentials");
@@ -478,6 +481,31 @@ check(document.querySelectorAll(".tab-btn").length >= 2, "new tab shortcut opens
   eq("-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----", "<private key>", "private key block");
   eq("nothing secret here: 42 lines", "nothing secret here: 42 lines", "plain text untouched");
   check(maskText("10.1.2.3 bob@x.org", { on: true, ips: false, emails: true }) === "10.1.2.3 <email-1>", "mask: categories can be switched off");
+}
+
+// masking is on by default; a copy that hid something says so and offers the original
+{
+  const { maskText, maskSummary, MASK_DEFAULTS } = await import(pathToFileURL(path.join(root, "src/mask.js")).href);
+  const found = {};
+  maskText("10.0.0.5 10.0.0.5 10.0.0.6 password=hunter2 <secret>", MASK_DEFAULTS, found);
+  check(MASK_DEFAULTS.on && maskSummary(found) === "1 secret, 2 IP addresses", `mask: counts what it hid: got ${maskSummary(found)}`);
+  const copies = [];
+  const real = w.navigator.clipboard;
+  Object.defineProperty(w.navigator, "clipboard", { value: { writeText: async (t) => { copies.push(t); } }, configurable: true });
+  globalThis.__selection = "token=abc123 from 10.0.0.5";
+  const termEl = document.querySelector(".pane .pane-term");
+  termEl.dispatchEvent(new w.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+  await wait(40);
+  [...document.querySelectorAll(".ctx-menu button")].find((b) => b.textContent === "Copy")?.click();
+  await wait(20);
+  const note = document.querySelector(".mask-notice");
+  check(copies.at(-1) === "token=<secret> from <ip-1>", `mask: a copy is masked by default: got ${copies.at(-1)}`);
+  check(/1 secret, 1 IP address/.test(note?.textContent ?? ""), "mask: the copy says what was hidden");
+  [...(note?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Copy original")?.click();
+  await wait(20);
+  check(copies.at(-1) === "token=abc123 from 10.0.0.5" && !document.querySelector(".mask-notice"), "mask: Copy original copies the text unchanged and closes the note");
+  Object.defineProperty(w.navigator, "clipboard", { value: real, configurable: true });
+  globalThis.__selection = "";
 }
 
 // files with control characters are not printed with plain cat, which would corrupt the terminal
@@ -519,6 +547,8 @@ check(document.querySelectorAll(".tab-btn").length >= 2, "new tab shortcut opens
   await choose(/^Hide selection/);
   const d = globalThis.__decos[0]?.o;
   check(d && d.x === 9 && d.width === 7 && d.marker.line === 1 && d.backgroundColor === "#000000" && d.foregroundColor === "#000000", `Hide covers exactly the selected cells with a black overlay: got ${JSON.stringify(d && { x: d.x, width: d.width, line: d.marker.line })}`);
+  const maskWas = w.localStorage.getItem("digterm.mask");
+  w.localStorage.setItem("digterm.mask", JSON.stringify({ on: false })); // this part is about hidden cells only
   globalThis.__selection = "password=hunter2 user=alice";
   globalThis.__selPos = { start: { x: 0, y: 1 }, end: { x: 27, y: 1 } };
   await choose(/^Copy$/);
@@ -530,6 +560,7 @@ check(document.querySelectorAll(".tab-btn").length >= 2, "new tab shortcut opens
   check(globalThis.__decos[0].disposed, "showing removes the black overlay");
   await choose(/^Copy$/);
   check(copiedText === "password=hunter2 user=alice", `after showing, copy gives the real text: got ${JSON.stringify(copiedText)}`);
+  if (maskWas === null) w.localStorage.removeItem("digterm.mask"); else w.localStorage.setItem("digterm.mask", maskWas);
   globalThis.__selection = "";
   globalThis.__selPos = undefined;
   globalThis.__rows = undefined;

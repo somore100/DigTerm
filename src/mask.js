@@ -3,11 +3,11 @@
 // SPDX-License-Identifier: MIT
 
 // Masking of sensitive details in copied text. Pure text-to-text; the saved output is never changed.
-// Off by default. Everything it hides is replaced by a label such as <ip-1>, and the same value always gets
+// On by default (user names in paths are not: a copied `cd /home/name` must still work). Everything it hides is replaced by a label such as <ip-1>, and the same value always gets
 // the same label inside one piece of text, so a log stays readable ("<ip-1> connected, <ip-1> closed").
 
 const KEY = "digterm.mask";
-export const MASK_DEFAULTS = { on: false, ips: true, emails: true, users: true, secrets: true, macs: true };
+export const MASK_DEFAULTS = { on: true, ips: true, emails: true, users: false, secrets: true, macs: true };
 export const MASK_KINDS = [
   ["ips", "IP addresses"],
   ["emails", "Email addresses"],
@@ -48,7 +48,8 @@ function maskAssignments(t) {
   return out + t.slice(done);
 }
 
-export function maskText(text, o = MASK_DEFAULTS) {
+// `found`, when given, is filled with how many different addresses and how many secrets and names were hidden.
+export function maskText(text, o = MASK_DEFAULTS, found = null) {
   const labels = { ip: new Map(), email: new Map(), mac: new Map() };
   const label = (kind, value) => {
     const m = labels[kind];
@@ -57,6 +58,8 @@ export function maskText(text, o = MASK_DEFAULTS) {
     return `<${kind}-${m.get(k)}>`;
   };
   let t = text;
+  let names = 0;
+  const hidden = (s) => (s.match(/<secret>|<private key>/g) || []).length;
 
   if (o.secrets) {
     t = t.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, "<private key>");
@@ -79,16 +82,18 @@ export function maskText(text, o = MASK_DEFAULTS) {
     // secrets in the query part of a URL
     t = t.replace(/([?&](?:key|sig|signature|auth|code|session|sessionid|sid)=)[^&\s#]+/gi, "$1<secret>");
   }
-  if (o.emails) t = t.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g, (m) => label("email", m));
+  // the look-behind tries each run of characters once; without it a long line with no @ takes minutes
+  if (o.emails) t = t.replace(/(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g, (m) => label("email", m));
   if (o.users) {
-    t = t.replace(/\/(home|Users)\/([^\/\s'"<>:]+)/g, "/$1/<user>");
-    t = t.replace(/([A-Za-z]:\\Users\\)([^\\\s'"<>:]+)/gi, "$1<user>");
+    t = t.replace(/\/(home|Users)\/([^\/\s'"<>:]+)/g, (m, dir) => (names++, `/${dir}/<user>`));
+    t = t.replace(/([A-Za-z]:\\Users\\)([^\\\s'"<>:]+)/gi, (m, dir) => (names++, `${dir}<user>`));
   }
   if (o.macs) t = t.replace(/\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b/g, (m) => label("mac", m));
   if (o.ips) {
     t = t.replace(/\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g, (m) =>
       m.startsWith("127.") || m === "0.0.0.0" ? m : label("ip", m)); // loopback is not sensitive
   }
+  if (found) Object.assign(found, { secrets: hidden(t) - hidden(text), ips: labels.ip.size, emails: labels.email.size, macs: labels.mac.size, users: names });
   return t;
 }
 
@@ -111,8 +116,18 @@ export async function copyLater(textPromise) {
   return t;
 }
 
-// Used by every Copy button: masks only when the user has turned masking on.
+const NOUNS = [["secrets", "secret", "secrets"], ["ips", "IP address", "IP addresses"], ["emails", "email", "emails"], ["macs", "MAC address", "MAC addresses"], ["users", "user name", "user names"]];
+export const maskSummary = (found) => NOUNS.filter(([k]) => found[k] > 0).map(([k, one, many]) => `${found[k]} ${found[k] === 1 ? one : many}`).join(", ");
+
+let notice = null; // told (original, summary) whenever a copy had something hidden
+export function setMaskNotice(fn) { notice = fn; }
+
+// Used by every Copy button: masks unless the user has turned masking off.
 export function maskCopy(text) {
   const m = loadMask();
-  return m.on ? maskText(text, m) : text;
+  if (!m.on) return text;
+  const found = {};
+  const out = maskText(text, m, found);
+  if (out !== text) notice?.(text, maskSummary(found));
+  return out;
 }

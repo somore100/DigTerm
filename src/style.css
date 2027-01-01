@@ -255,6 +255,8 @@ button, .tab-btn, .ov-card, .theme-btn { cursor: pointer; }
 #multi-bar #analyze-selected { flex: 1; }
 .toast { position: fixed; left: 50%; bottom: 28px; z-index: 100; transform: translate(-50%, 8px); padding: 6px 14px; background: #2b3036; color: #e6e9ec; border: 1px solid var(--line2); border-radius: 8px; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity 0.2s, transform 0.2s; }
 .toast.show { opacity: 0.95; transform: translate(-50%, 0); }
+.mask-notice { position: fixed; left: 50%; bottom: 68px; z-index: 100; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; max-width: 90vw; padding: 6px 8px 6px 14px; background: #2b3036; color: #e6e9ec; border: 1px solid #d29922; border-radius: 8px; font-size: 13px; }
+.mask-notice button { font: inherit; font-size: 12px; color: inherit; background: transparent; border: 1px solid #5a626b; border-radius: 4px; padding: 3px 10px; cursor: pointer; white-space: nowrap; }
 
 .an-compact-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 6px 10px; background: var(--bg2); border-bottom: 1px solid var(--line); font-size: 12px; }
 .an-compact-panel[hidden] { display: none; }

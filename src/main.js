@@ -2099,7 +2099,7 @@ function showPreferences() {
       ...(IS_WIN ? [opt("Windows: shell for new terminals (applies to terminals opened from now on)", winShell)] : []),
       ...(IS_WIN ? [] : [opt("Linux: start new terminals in their own systemd scope (a runaway program is stopped without taking Digterm along; applies to terminals opened from now on)", scope)]),
       heading("Autocorrect"), opt("Commands that are not found (typos, Windows names on Linux)", fix), opt("How sure a fix must be to run by itself", fixLevel),
-      heading("Privacy"), opt("Mask IPs, emails, user names and secrets when copying (details in the viewer)", mask),
+      heading("Privacy"), opt("Hide secrets, IPs, emails and MAC addresses when copying (details in the viewer)", mask),
       heading("Commands list"), opt("Order", order),
       opt("Analyze one command at a time (off: Analyze opens the whole run)", split),
       heading("Saved output"), opt("Delete output older than (0 = never)", ageRow),

@@ -166,6 +166,11 @@ Documentation: [features](docs/features/) · [keyboard shortcuts](docs/keyboard-
   in `feedback.json`, and no email password is stored in the app. Open in email app, Open in Gmail and Copy report
   are the fallbacks.
 
+**Masking on copy** (on by default): Copy replaces passwords, tokens, keys, IP addresses, email addresses and MAC addresses
+with labels such as `<secret>` or `<ip-1>`, and a note says what was hidden, with a **Copy original** button. User names in
+paths can be hidden too (viewer → mask options). Turn it off in Preferences → Privacy. It recognises common patterns only,
+so check sensitive text before you paste it somewhere. Pasting back into a terminal needs the original.
+
 **Privacy:** your output stays on your machine and nothing is uploaded automatically. The only network use is what you trigger yourself (feedback Send, opening a link, the network preset). Saved output is not encrypted and can contain secrets: see [Command history](docs/features/command-history.md#privacy).
 
 ## AI access (read-only MCP server)
